@@ -1,7 +1,7 @@
 """Options available to a consumer of the installed package."""
 
 from collections.abc import Sequence
-from typing import ClassVar, assert_type
+from typing import ClassVar, TypedDict, Unpack, assert_type
 
 from django.urls import URLPattern, path
 from django.views.generic import TemplateView
@@ -34,6 +34,21 @@ class Atlas(Viewset[Cities]):
     cities_path: Route[Cities] = route("cities/", Cities())
 
 
+class PageOptions(TypedDict, total=False):
+    template_name: str | None
+    content_type: str
+
+
+def city_page(**options: Unpack[PageOptions]) -> URLPattern:
+    defaults = {"template_name": "cities/list.html"}
+    kwargs = Cities().filter_kwargs(TemplateView, defaults, **options)
+    return path("", TemplateView.as_view(**kwargs))
+
+
+assert_type(city_page(template_name="cities/map.html"), URLPattern)
+assert_type(
+    Cities().filter_kwargs(TemplateView, {"template_name": "map.html"}), dict[str, str]
+)
 assert_type(Map(template_name="map.html").template_name, str)
 cities = Cities(template_name="cities/map.html")
 assert_type(cities.template_name, str)
@@ -48,6 +63,8 @@ assert_type(atlas.viewsets, Sequence[Cities])
 
 
 def invalid_options() -> None:
+    city_page(temlpate_name="cities/map.html")  # type: ignore[call-arg]
+    city_page(content_type=42)  # type: ignore[arg-type]
     Cities(temlpate_name="cities/map.html")  # type: ignore[call-arg]
     Cities(template_name=42)  # type: ignore[arg-type]
     Cities(reverse=False)  # type: ignore[call-arg]

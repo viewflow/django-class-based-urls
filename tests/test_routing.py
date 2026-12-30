@@ -89,7 +89,7 @@ class RoutingTests(SimpleTestCase):
 
     def test_only_declared_view_options_are_passed(self):
         options = portal.filter_kwargs(
-            TemplateView, template_name=DEFAULT, extra_context=None, ignored=True
+            TemplateView, {"ignored": True}, template_name=DEFAULT, extra_context=None
         )
         self.assertEqual(options, {"extra_context": None})
 
