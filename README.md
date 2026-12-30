@@ -209,19 +209,20 @@ Django is the only dependency. There's nothing to add to `INSTALLED_APPS`.
 
 ## Origins in Django Material
 
-In 2016 I was building a [demo for Django Material](https://github.com/viewflow/django-material/commit/065989ff33a3c450785e43cfea2b838d87b6555e).
-I had a city list and two forms, one to add a city and one to edit it.
-When it came time to add countries, I missed the convenience of
-Django's `ModelAdmin`. One class held the settings for a whole set
-of pages.
+In 2016 I set out to take the Django admin a step further. I liked how
+`ModelAdmin` let me configure a whole set of pages in one class. I wanted
+that same convenience when building a custom admin site with my own
+views and URL structure.
 
-I wanted to put the URL patterns alongside those settings. That's how
-Django Material got its first `ModelViewSet`.
-[Nested routes](https://github.com/viewflow/django-material/commit/0b1d36f38dc2819b49e3101b3e56ed7052141bf0)
-came later, and the idea found its way into
+My [first `ModelViewSet`](https://github.com/viewflow/django-material/commit/065989ff33a3c450785e43cfea2b838d87b6555e)
+in Django Material grouped reusable CRUD views with their URL patterns.
+Adding [nested routes](https://github.com/viewflow/django-material/commit/0b1d36f38dc2819b49e3101b3e56ed7052141bf0)
+let me combine those viewsets into larger sections of a site.
+
+I later brought viewsets to
 [Viewflow](https://github.com/viewflow/viewflow/commit/b39e12f38e1e439d0800eabf0ba2e464f4ea1ed8).
-I've now extracted `cburls` from Django Material so you can use it in
-any Django project.
+I've now extracted the routing code from Django Material as `cburls`
+so you can use it in any Django project.
 
 ## License
 
