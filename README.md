@@ -88,7 +88,7 @@ For sections in `viewsets`, `app_name` supplies the URL prefix and
 default namespace. Here, `route()` captures `country_pk` in the prefix
 so the list and detail views can filter by country on each request.
 `CountryCities` explicitly requires both `view_country` and `view_city`.
-Setting `edit_path = None` removes the inherited edit route.
+`exclude_paths` removes the inherited edit route from this section.
 
 ```python
 class CountryScope:
@@ -104,11 +104,10 @@ class CountryCityDetail(CountryScope, DetailView):
     pass
 
 
-class CountryCities(CityViewset):
+class CountryCities(CityViewset, exclude_paths=["edit_path"]):
     list_view_class = CountryCityList
     detail_view_class = CountryCityDetail
     permissions = ("atlas.view_country", "atlas.view_city")
-    edit_path = None
 
 
 class CountryViewset(AtlasSection):
