@@ -42,7 +42,6 @@ from django.urls import (
     reverse,
 )
 from django.urls.resolvers import RoutePattern
-from django.utils.functional import Promise
 from django.views.generic import RedirectView
 
 from .utils import (
@@ -63,13 +62,6 @@ else:
 
 type _URL = URLPattern | URLResolver
 type _URLConf = tuple[Sequence[_URL], str | None, str | None]
-
-
-class _UrlName(str):
-    """Carry the matched viewsets through Django's outer URL resolvers."""
-
-    def __init__(self, value: str | None) -> None:
-        self.extra: dict[str, object] = {}
 
 
 def _parent_types(child: type) -> tuple[type, ...]:
@@ -117,13 +109,28 @@ class _URLResolver(URLResolver):
                 )
         return messages
 
-    def resolve(self, path: str | Promise) -> ResolverMatch:
-        result = super().resolve(str(path))
-        if not isinstance(result.url_name, _UrlName):
-            result.url_name = _UrlName(result.url_name)
 
-        result.url_name.extra = {**self.extra, **result.url_name.extra}
-        return result
+def get_resolver_extra(match: ResolverMatch | None) -> dict[str, object]:
+    """Return the matched viewsets' metadata, with inner values taking precedence.
+
+    Django rebuilds ResolverMatch at each include(). Only the successful
+    branch identifies the exact mounts for unnamed routes and shared views.
+    Django documents tried, but its ordering is an implementation detail.
+    URLResolver.resolve() appends the successful branch immediately before
+    returning, so earlier attempts can be ignored.
+    """
+    extra: dict[str, object] = {}
+    if match is not None and match.tried:
+        for pattern in match.tried[-1]:
+            if isinstance(pattern, _URLResolver):
+                extra.update(pattern.extra)
+    return extra
+
+
+def get_viewset(match: ResolverMatch | None) -> BaseViewset[Any] | None:
+    """Return the innermost exposed viewset for resolve() or request.resolver_match."""
+    viewset = get_resolver_extra(match).get("viewset")
+    return viewset if isinstance(viewset, BaseViewset) else None
 
 
 @lru_cache

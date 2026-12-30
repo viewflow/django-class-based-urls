@@ -1,11 +1,19 @@
 """Consumer code checked by mypy and Pyright."""
 
-from typing import assert_type
+from typing import Any, assert_type
 
 from django.urls import ResolverMatch, URLPattern, URLResolver, path
 from django.views.generic import TemplateView
 
-from cburls import DEFAULT, BaseViewset, IndexViewMixin, Viewset, route
+from cburls import (
+    DEFAULT,
+    BaseViewset,
+    IndexViewMixin,
+    Viewset,
+    get_resolver_extra,
+    get_viewset,
+    route,
+)
 from cburls.base import Route
 from cburls.utils import first_not_default
 
@@ -90,6 +98,8 @@ assert_type(
 
 
 def city_url(match: ResolverMatch, pk: int) -> str:
+    assert_type(get_resolver_extra(match), dict[str, object])
+    assert_type(get_viewset(match), BaseViewset[Any] | None)
     cities = atlas.viewsets[0].cities_path.viewset
     assert_type(cities.detail_path, URLPattern)
     kwargs = cities.get_route_kwargs(match, pk=pk)

@@ -1,6 +1,14 @@
 """Class-based URL configuration for Django."""
 
-from .base import BaseViewset, IndexViewMixin, Viewset, ViewsetMeta, route
+from .base import (
+    BaseViewset,
+    IndexViewMixin,
+    Viewset,
+    ViewsetMeta,
+    get_resolver_extra,
+    get_viewset,
+    route,
+)
 from .utils import DEFAULT
 
 __all__ = (
@@ -9,5 +17,7 @@ __all__ = (
     "IndexViewMixin",
     "Viewset",
     "ViewsetMeta",
+    "get_resolver_extra",
+    "get_viewset",
     "route",
 )

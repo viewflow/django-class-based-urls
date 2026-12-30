@@ -6,7 +6,7 @@ from django.test import SimpleTestCase
 from django.urls import Resolver404, path, resolve, reverse
 from django.views.generic import TemplateView
 
-from cburls import Viewset, route
+from cburls import Viewset, get_viewset, route
 
 
 class Reports(Viewset):
@@ -29,7 +29,7 @@ class RegistrationTests(SimpleTestCase):
             self.assertEqual(site.viewsets, (app,))
             self.assertEqual(site.children, (app,))
             match = resolve("/reports/", urlconf=URLs)
-            self.assertIs(match.url_name.extra["viewset"], app)
+            self.assertIs(get_viewset(match), app)
             self.assertEqual(reverse("reports:index", urlconf=URLs), "/reports/")
 
     def test_sections_precede_explicit_routes_in_child_traversal(self):
@@ -135,7 +135,7 @@ class RegistrationTests(SimpleTestCase):
             self.assertEqual(year.extra_kwargs, ["year"])
             for suffix, child in (("2026", year), ("local", local)):
                 match = resolve(f"/{prefix}/{suffix}/", urlconf=URLs)
-                self.assertIs(child, match.url_name.extra["viewset"])
+                self.assertIs(child, get_viewset(match))
                 self.assertIs(child.parent, portal)
         self.assertIsNone(reports.parent)
 
