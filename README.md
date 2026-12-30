@@ -16,7 +16,7 @@ Each section has a list page and a detail page. Both pages share
 a queryset and a permission check.
 
 ```python
-# myproject/urls.py
+# atlas/sections.py
 from django.contrib.auth.decorators import permission_required
 from django.urls import path
 from django.views.generic import DetailView, ListView
@@ -42,6 +42,10 @@ class ModelPages(Viewset):
     def detail_path(self):
         return path("<int:pk>/", self.protected_view(DetailView), name="detail")
 
+    @property
+    def index_url(self):
+        return self.reverse("index")
+
 
 cities = ModelPages(
     app_name="cities",
@@ -56,13 +60,20 @@ countries = ModelPages(
     permission="atlas.view_country",
 )
 
-atlas = Viewset(viewsets=[cities, countries])
+atlas = Viewset(app_name="atlas", viewsets=[cities, countries])
+```
+
+```python
+# myproject/urls.py
+from django.urls import path
+
+from atlas.sections import atlas
+
 urlpatterns = [path("atlas/", atlas.urls)]
 ```
 
-Passing `viewsets=[cities, countries]` to the parent registers both
-sections. Each child's `app_name` supplies its URL prefix and namespace,
-so the lists are at `/atlas/cities/` and `/atlas/countries/`.
+Django's `path()` mounts the atlas at `/atlas/`. For sections registered
+through `viewsets`, `app_name` supplies the URL prefix and default namespace.
 
 When you first access `atlas.urls`, each `ModelPages` instance builds
 and caches its URL patterns from the attributes ending in `_path`.
@@ -72,50 +83,54 @@ before either instance exists.
 
 ## Build the site menu
 
-A Django context processor can build the menu from `atlas.viewsets`,
-keeping the sections in order and checking permissions for each user.
-Each section supplies its own namespace. For **Cities**,
-`section.reverse("index")` is equivalent to Django's `reverse("cities:index")`.
+The menu follows the order of `atlas.viewsets`. A context processor
+filters those sections by the current user's permissions.
 
 ```python
-# myproject/context_processors.py
-from .urls import atlas
+# atlas/context_processors.py
+from .sections import atlas
 
 
 def navigation(request):
-    return {
-        "atlas_menu": [
-            (section.title, section.reverse("index"))
-            for section in atlas.viewsets
-            if request.user.has_perm(section.permission)
-        ]
-    }
+    sections = [
+        section for section in atlas.viewsets
+        if request.user.has_perm(section.permission)
+    ]
+    return {"atlas_menu": sections}
 ```
 
-In the Django template engine settings, append
-`"myproject.context_processors.navigation"` to `OPTIONS["context_processors"]`.
-Render the menu in the base template.
+Register `"atlas.context_processors.navigation"` in the template engine's
+`OPTIONS["context_processors"]` list. The template can then read each
+section's title and URL.
 
 ```html
 {% if atlas_menu %}
 <nav>
-  {% for title, url in atlas_menu %}
-    <a href="{{ url }}">{{ title }}</a>
+  {% for section in atlas_menu %}
+    <a href="{{ section.index_url }}">{{ section.title }}</a>
   {% endfor %}
 </nav>
 {% endif %}
 ```
 
-A user with only `atlas.view_city` sees **Cities**. A user who also has
-`atlas.view_country` sees both links.
+The `index_url` property calls `self.reverse("index")` in both sections.
+The viewset supplies the full namespace, including the parent `atlas`.
 
-Django's `permission_required` decorator also checks direct requests.
-Without `atlas.view_country`, both `/atlas/countries/` and
-`/atlas/countries/42/` return a 403.
+| Section | Django URL name | `section.index_url` |
+| --- | --- | --- |
+| Cities | `atlas:cities:index` | `/atlas/cities/` |
+| Countries | `atlas:countries:index` | `/atlas/countries/` |
+
+A user with only `atlas.view_city` sees **Cities** in the menu.
+Django's `permission_required` decorator protects both country views.
+For that user, `/atlas/countries/` and `/atlas/countries/42/` return a 403.
 
 ## Nested routes
 
-Use `route()` to mount a child viewset under an explicit URL prefix.
+Use `route()` to give a child viewset an explicit URL prefix. These
+children are separate from the parent's `viewsets` list, so the menu
+loop above skips them.
+
 For example, a newspaper offers daily and weekly editions for each city.
 Django passes the `city` captured by the parent route to each view.
 
@@ -139,6 +154,9 @@ class Daily(Viewset):
     index_path = path("", page, {"title": "Front page"}, name="index")
     archive_path = path("archive/", page, {"title": "Archive"}, name="archive")
     puzzle_path = path("puzzle/", page, {"title": "Crossword"}, name="puzzle")
+
+    def archive_url(self, city):
+        return self.reverse("archive", kwargs={"city": city})
 
 
 class Weekly(Daily):
@@ -164,20 +182,16 @@ urlpatterns = [path("<slug:city>/", paper.urls)]
 | `/london/daily/puzzle/` | London · Crossword |
 | `/london/weekly/puzzle/` | 404 Not Found |
 
-## Reverse a nested URL
-
-A viewset can build a URL without an HTTP request. In the newspaper
-example, `weekly.reverse()` supplies the namespace from `app_name`, so
-the caller only needs the local route name and the city.
+You can build archive links without an HTTP request. Each `route()`
+exposes the mounted instance as `.viewset`. The same `archive_url()`
+method resolves `"archive"` in each instance's namespace.
 
 ```python
-from django.urls import reverse
-from myproject.urls import paper
-
+daily = paper.daily_path.viewset
 weekly = paper.weekly_path.viewset
-url = weekly.reverse("archive", kwargs={"city": "london"})
-assert url == reverse("weekly:archive", kwargs={"city": "london"})
-print(url)  # /london/weekly/archive/
+
+assert daily.archive_url("london") == "/london/daily/archive/"
+assert weekly.archive_url("london") == "/london/weekly/archive/"
 ```
 
 ## Installation
