@@ -6,13 +6,11 @@
 [![AGPLv3 with exception](https://img.shields.io/badge/AGPLv3-with_exception-94f5df?style=flat-square&labelColor=352552)](LICENSE_EXCEPTION)
 
 **Django Class-Based URLs** is a Python library for declarative URL
-configuration in Django. A `Viewset` is a class that groups related
-URL patterns, view settings and access rules.
+configuration. A single class can define related URL patterns,
+view settings and access rules.
 
 Consider a news application in which the article list and detail page
-share a queryset and a permission check. The `Articles` viewset collects
-URL patterns from attributes ending in `_path` and exposes them through
-`.urls`.
+share a queryset and a permission check.
 
 ```python
 from django.contrib.auth.decorators import permission_required
@@ -36,6 +34,10 @@ class Articles(Viewset):
 
 urlpatterns = [path("articles/", Articles().urls)]
 ```
+
+The `Viewset` base class collects URL patterns from attributes whose
+names end in `_path`. In this example, `Articles().urls` provides Django
+with the two patterns defined by `index_path` and `detail_path`.
 
 Both views use Django's built-in classes directly. At `/articles/42/`,
 a user without the permission gets a 403. If article 42 is unpublished,
