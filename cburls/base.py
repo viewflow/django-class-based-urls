@@ -19,15 +19,19 @@ from functools import lru_cache
 from typing import (
     Any,
     ClassVar,
+    ForwardRef,
     Generic,
     NamedTuple,
     TypedDict,
+    Union,
     Unpack,
     dataclass_transform,
+    get_args,
     get_origin,
     overload,
 )
 
+from django.core.exceptions import ImproperlyConfigured
 from django.urls import (
     ResolverMatch,
     URLPattern,
@@ -146,9 +150,11 @@ class BaseViewset(Generic[_Parent]):
             value (BaseViewset): The viewset to set as the parent.
 
         Raises:
+            ImproperlyConfigured: If the parent doesn't match the declared type.
             Warning: If the parent is being set more than once or if the viewset
                      already has an explicit parent namespace.
         """
+        _check_parent(self, value)
         if self._parent is not None:
             warnings.warn(
                 f"Viewset {self.__class__.__name__} parent could be set only once",
@@ -239,6 +245,82 @@ class BaseViewset(Generic[_Parent]):
     def has_view_permission(self, user: object, obj: object | None = None) -> bool:
         """Allow access by default. Applications can override this hook."""
         return True
+
+
+def _parent_hint(alias: object, owner: type) -> tuple[object, type] | None:
+    """Follow generic bases to BaseViewset[P], retaining P's defining scope."""
+    cls = get_origin(alias) or alias
+    if not isinstance(cls, type) or not issubclass(cls, BaseViewset):
+        return None
+    args = get_args(alias)
+    if cls is BaseViewset:
+        return (args[0], owner) if args else None
+
+    for base in types.get_original_bases(cls):
+        hint = _parent_hint(base, cls)
+        if hint is None:
+            continue
+        parent, _ = hint
+        if not isinstance(parent, TypeVar):
+            return hint
+        # A generic intermediate class may bind P in a different position.
+        params = getattr(cls, "__parameters__", ())
+        if args and parent in params:
+            return args[params.index(parent)], owner
+    return None
+
+
+def _resolve_parent(ref: ForwardRef, owner: type, actual: type) -> object:
+    """Look up a class name without executing annotation expressions."""
+    name = ref.__forward_arg__
+    value: object = sys.modules.get(owner.__module__)
+    for part in name.split("."):
+        value = inspect.getattr_static(value, part, None)
+    # Local classes and imports under TYPE_CHECKING may only be visible in
+    # the actual parent's MRO. Prefer a local class over a shadowed global.
+    scope = owner.__qualname__.rpartition(".")[0]
+    for base in actual.__mro__:
+        if (
+            base.__module__ == owner.__module__
+            and base.__qualname__ == f"{scope}.{name}"
+        ):
+            return base
+        if value is None and base.__name__ == name:
+            return base
+    return value
+
+
+def _check_parent(child: BaseViewset[Any], parent: BaseViewset[Any]) -> None:
+    cls = type(child)
+    hint = _parent_hint(getattr(child, "__orig_class__", cls), cls)
+    if hint is None:
+        return
+    expected, owner = hint
+    options = (
+        get_args(expected)
+        if get_origin(expected) in (Union, types.UnionType)
+        else (expected,)
+    )
+    actual = type(parent).__name__
+    names = []
+    for option in options:
+        if isinstance(option, ForwardRef):
+            resolved = _resolve_parent(option, owner, type(parent))
+            if resolved is None:
+                names.append(option.__forward_arg__)
+                continue
+            option = resolved
+        target = get_origin(option) or option
+        if target is Any or not isinstance(target, type) or isinstance(parent, target):
+            return
+        if target.__name__ == actual:
+            names.append(f"{target.__module__}.{target.__qualname__}")
+            actual = f"{type(parent).__module__}.{type(parent).__qualname__}"
+        else:
+            names.append(target.__name__)
+    raise ImproperlyConfigured(
+        f"{cls.__name__} requires parent {' or '.join(names)}, got {actual}."
+    )
 
 
 _V_co = TypeVar("_V_co", bound=BaseViewset[Any], covariant=True)
@@ -398,6 +480,7 @@ class Viewset(BaseViewset[_Parent], Generic[_Child, _Parent], metaclass=ViewsetM
 
     The first type parameter describes entries in ``viewsets``. The second
     describes the parent, e.g. ``Viewset[CityViewset, Atlas]``. Both are optional.
+    A child with a declared parent can be mounted on that class or a subclass.
     """
 
     app_name: str | None = None
