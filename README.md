@@ -9,8 +9,9 @@
 configuration. A single class can define related URL patterns,
 view settings and access rules.
 
-Consider a news application in which the article list and detail page
-share a queryset and a permission check.
+Consider a news application with separate sections for published articles
+and drafts. Both use the same URL structure for list and detail pages,
+but each section has its own queryset and permission.
 
 ```python
 from django.contrib.auth.decorators import permission_required
@@ -23,42 +24,48 @@ from news.models import Article
 
 class Articles(Viewset):
     app_name = "articles"
-    stories = Article.objects.filter(published=True)
-    protect = permission_required("news.view_article", raise_exception=True)
+    queryset = Article.objects.filter(published=True)
+    permission = "news.view_article"
 
-    index_path = path("", protect(ListView.as_view(queryset=stories)), name="index")
-    detail_path = path(
-        "<int:pk>/", protect(DetailView.as_view(queryset=stories)), name="detail"
-    )
+    def protected_view(self, view_class):
+        protect = permission_required(self.permission, raise_exception=True)
+        return protect(view_class.as_view(queryset=self.queryset))
+
+    @property
+    def index_path(self):
+        return path("", self.protected_view(ListView), name="index")
+
+    @property
+    def detail_path(self):
+        return path("<int:pk>/", self.protected_view(DetailView), name="detail")
 
 
-urlpatterns = [path("articles/", Articles().urls)]
+published = Articles()
+drafts = Articles(
+    app_name="drafts",
+    queryset=Article.objects.filter(published=False),
+    permission="news.change_article",
+)
+
+urlpatterns = [
+    path("articles/", published.urls),
+    path("drafts/", drafts.urls),
+]
 ```
 
-The `Viewset` base class collects URL patterns from attributes whose
-names end in `_path`. In this example, `Articles().urls` provides Django
-with the two patterns defined by `index_path` and `detail_path`.
+With `@property`, each `Articles` instance builds its list and detail
+views using its own queryset and permission. If you called `path()`
+directly in the class body, Python would bind the views at class
+definition time. Both sections would then share the same settings.
 
-Both views use Django's built-in classes directly. At `/articles/42/`,
-a user without the permission gets a 403. If article 42 is unpublished,
-a user with permission gets a 404.
+When you first access an instance's `.urls`, `Viewset` reads the
+attributes ending in `_path` and caches the resulting URL patterns
+for that instance. Django checks the permission on every request.
 
-A subclass can override or remove individual routes. For example,
-`Headlines` inherits the list route from `Articles` and removes the
-detail route by setting `detail_path` to `None`.
-
-```python
-class Headlines(Articles):
-    app_name = "headlines"
-    detail_path = None
-
-
-urlpatterns.append(path("headlines/", Headlines().urls))
-```
-
-When Python defines `Articles`, each `as_view()` call takes the shared
-queryset and `protect()` wraps the resulting view. To vary the settings
-per instance, build each path in a property that reads from `self`.
+Suppose article 42 is a draft. At `/drafts/42/`, a user with only
+`news.view_article` gets a 403, while an editor with both permissions
+sees the draft. Even the editor gets a 404 at `/articles/42/` because
+the published queryset excludes drafts.
 
 ## Try it in a Django project
 
