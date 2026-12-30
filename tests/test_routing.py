@@ -119,14 +119,14 @@ class RoutingTests(SimpleTestCase):
             mounted = atlas.viewsets[0]
             self.assertIs(mounted.parent, atlas)
             self.assertIs(mounted.viewsets[0].parent, mounted)
-        self.assertIsNone(country.viewsets[0].parent)
+        self.assertIs(country.viewsets[0].parent, country)
 
-    def test_empty_child_lists_are_independent(self):
+    def test_empty_sections_are_independent(self):
         first = Viewset()
         second = Viewset(viewsets=None)
-        first.viewsets.append(Team())
-        self.assertEqual(second.viewsets, [])
-        self.assertEqual(Viewset().viewsets, [])
+        first.add_viewset(Team())
+        self.assertEqual(second.viewsets, ())
+        self.assertEqual(Viewset().viewsets, ())
 
     def test_automatic_app_name(self):
         class MonthlyReportViewset(Viewset):

@@ -14,32 +14,20 @@ class Reports(Viewset):
     index_path = path("", TemplateView.as_view(), name="index")
 
 
-class Site(Viewset):
-    # The registration and menu access used by Django Material and Viewflow.
-    def register(self, app_class):
-        app = app_class()
-        app._parent = self
-        self.viewsets.append(app)
-        return app_class
-
-    def menu_items(self):
-        return list(self._children)
-
-
 class RegistrationTests(SimpleTestCase):
-    def test_registered_application_appears_once_in_urls_and_menu(self):
-        site = Site()
-        site.register(Reports)
+    def test_registration_uses_the_same_mount_for_urls_and_traversal(self):
+        site = Viewset()
 
         with warnings.catch_warnings():
             warnings.simplefilter("error")
+            app = site.add_viewset(Reports())
+            self.assertIs(app.parent, site)
 
             class URLs:
                 urlpatterns = [path("", site.urls)]
 
-            app = site.viewsets[0]
-            self.assertEqual(site.menu_items(), [app])
-            self.assertIs(app.parent, site)
+            self.assertEqual(site.viewsets, (app,))
+            self.assertEqual(site.children, (app,))
             match = resolve("/reports/", urlconf=URLs)
             self.assertIs(match.url_name.extra["viewset"], app)
             self.assertEqual(reverse("reports:index", urlconf=URLs), "/reports/")
@@ -60,18 +48,16 @@ class RegistrationTests(SimpleTestCase):
         )
 
     def test_registration_is_closed_after_url_construction(self):
-        site = Site()
+        site = Viewset()
 
         class URLs:
             urlpatterns = [path("", site.urls)]
 
-        with self.assertRaisesRegex(AttributeError, "register"):
-            site.register(Reports)
         with self.assertRaisesRegex(RuntimeError, "register"):
             site.add_viewset(Reports())
         with self.assertRaises(Resolver404):
             resolve("/reports/", urlconf=URLs)
-        self.assertEqual(site.menu_items(), [])
+        self.assertEqual(site.children, ())
 
     def test_first_lookup_closes_registration(self):
         portal = Viewset()
@@ -86,6 +72,32 @@ class RegistrationTests(SimpleTestCase):
     def test_registration_requires_an_instance(self):
         with self.assertRaisesRegex(ValueError, "viewset instance"):
             Viewset().add_viewset(Reports)
+
+    def test_failed_url_build_can_be_retried(self):
+        class Pending(Reports):
+            ready = False
+
+            @property
+            def index_path(self):
+                if not self.ready:
+                    raise ValueError("missing configuration")
+                return super().index_path
+
+        site = Viewset()
+        app = site.add_viewset(Pending())
+        with self.assertRaisesRegex(ValueError, "missing configuration"):
+            site.children
+        app.ready = True
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            self.assertEqual(site.children, (app,))
+
+            class URLs:
+                urlpatterns = [path("", site.urls)]
+
+            self.assertEqual(
+                resolve("/reports/", urlconf=URLs).view_name, "reports:index"
+            )
 
     def test_child_can_read_all_siblings_while_building_its_urls(self):
         class Navigation(Reports):

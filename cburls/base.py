@@ -26,7 +26,6 @@ from django.urls import (
     reverse,
 )
 from django.urls.resolvers import RoutePattern
-from django.utils.datastructures import ImmutableList
 from django.utils.functional import Promise
 from django.views.generic import RedirectView
 
@@ -292,7 +291,6 @@ class ViewsetMeta(type):
 
 
 _Child = TypeVar("_Child", bound=BaseViewset[Any], default=BaseViewset[Any])
-_REGISTRATION_CLOSED = "Cannot register a viewset after reading urls or children."
 
 
 class Viewset(BaseViewset[_Parent], Generic[_Child, _Parent], metaclass=ViewsetMeta):
@@ -350,14 +348,14 @@ class Viewset(BaseViewset[_Parent], Generic[_Child, _Parent], metaclass=ViewsetM
 
         self._clone_children(viewsets)
 
-    @staticmethod
-    def _clone[V: BaseViewset[Any]](viewset: V) -> V:
+    def _clone[V: BaseViewset[Any]](self, viewset: V) -> V:
         # A mount owns the entire route tree. Sharing a grandchild would
         # make its reverse() follow the last site that registered it.
         if not isinstance(viewset, BaseViewset):
             raise ValueError(f"Expected a viewset instance, got {viewset!r}")
         child = copy.copy(viewset)
         child._parent = None
+        child.parent = self
         if isinstance(child, Viewset):
             child._urls_cache = None
             child._clone_children()
@@ -369,10 +367,12 @@ class Viewset(BaseViewset[_Parent], Generic[_Child, _Parent], metaclass=ViewsetM
         Call before reading ``urls`` or ``children``. Use the returned copy
         for reversing URLs under this mount.
         """
-        if not isinstance(self.viewsets, list):
-            raise RuntimeError(_REGISTRATION_CLOSED)
+        if self._urls_cache is not None:
+            raise RuntimeError(
+                "Cannot register a viewset after reading urls or children."
+            )
         child = self._clone(viewset)
-        self.viewsets.append(child)
+        self.viewsets = (*self.viewsets, child)
         return child
 
     @property
@@ -382,13 +382,8 @@ class Viewset(BaseViewset[_Parent], Generic[_Child, _Parent], metaclass=ViewsetM
         The first traversal builds the URLconf and closes registration, so
         consumers can cache lookups.
         """
-        # During construction a child may already be inspecting its siblings.
-        if isinstance(self.viewsets, list):
-            self.urls
+        self._build_urls()
         return (*self.viewsets, *self._route_children)
-
-    # Django Material and Viewflow use this name for menu and model lookups.
-    _children = children
 
     def _clone_route[V: BaseViewset[Any]](self, entry: Route[V]) -> Route[V]:
         child = self._clone(entry.viewset)
@@ -401,7 +396,7 @@ class Viewset(BaseViewset[_Parent], Generic[_Child, _Parent], metaclass=ViewsetM
         children: Sequence[_Child] | None = (
             getattr(self, "viewsets", None) if viewsets is DEFAULT else viewsets
         )
-        self.viewsets = [self._clone(viewset) for viewset in children or ()]
+        self.viewsets = tuple(self._clone(viewset) for viewset in children or ())
         self._route_children: tuple[BaseViewset[Any], ...] = ()
 
         # clone route instances
@@ -414,8 +409,6 @@ class Viewset(BaseViewset[_Parent], Generic[_Child, _Parent], metaclass=ViewsetM
         if isinstance(value, (URLPattern, URLResolver)):
             return value
         elif isinstance(value, Route):
-            if value.viewset.parent is not self:
-                value.viewset.parent = self
             patterns, app_name, namespace = value.viewset.urls
             urlconf = (patterns, app_name) if app_name is not None else list(patterns)
             return path(value.prefix or "", include(urlconf, namespace=namespace))
@@ -476,18 +469,26 @@ class Viewset(BaseViewset[_Parent], Generic[_Child, _Parent], metaclass=ViewsetM
             if value is not DEFAULT
         }
 
+    def _build_urls(self) -> list[_URL]:
+        if self._urls_cache is None:
+            # A child can inspect its siblings while building its own URLs.
+            self._urls_cache = []
+            try:
+                self._urls_cache.extend(self._get_urls())
+            except Exception:
+                self._urls_cache = None
+                raise
+        return self._urls_cache
+
     @property
     def urls(self) -> _URLConf:
         namespace = self.namespace
         if namespace is None:
             namespace = self.app_name
-        if self._urls_cache is None:
-            self.viewsets = ImmutableList(self.viewsets, warning=_REGISTRATION_CLOSED)
-            self._urls_cache = self._get_urls()
 
         pattern = RoutePattern("", is_endpoint=False)
         resolver = _URLResolver(
-            pattern, self._urls_cache, extra=self._get_resolver_extra()
+            pattern, self._build_urls(), extra=self._get_resolver_extra()
         )
         return [resolver], self.app_name, namespace
 
