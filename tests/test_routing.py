@@ -1,0 +1,99 @@
+"""URL generation and resolution with Django alone."""
+
+from django.http import HttpResponse
+from django.test import SimpleTestCase, override_settings
+from django.urls import path, resolve, reverse
+from django.views.generic import TemplateView
+
+from cburls import DEFAULT, IndexViewMixin, Viewset, route
+
+
+def page(request, **kwargs):
+    return HttpResponse("OK")
+
+
+class Issues(Viewset):
+    app_name = "issues"
+    detail_path = path("<int:pk>/", page, name="detail")
+
+
+class Team(Viewset):
+    app_name = "team"
+    issues_path = route("<slug:project>/issues/", Issues(namespace="tickets"))
+
+    def _get_resolver_extra(self):
+        return {**super()._get_resolver_extra(), "team": self}
+
+
+class Portal(IndexViewMixin, Viewset):
+    app_name = "portal"
+    team_path = route("<slug:org>/<int:team_id>/", Team())
+    empty_path = route("empty/", Viewset())
+    home_path = path("home/", page, name="home")
+
+
+portal = Portal()
+urlpatterns = [path("portal/", portal.urls)]
+
+
+@override_settings(ROOT_URLCONF=__name__)
+class RoutingTests(SimpleTestCase):
+    url = "/portal/acme/7/web/issues/42/"
+
+    def test_route_metadata_survives_django_resolution(self):
+        team = portal.team_path.viewset
+        issues = team.issues_path.viewset
+        match = resolve(self.url)
+        self.assertEqual(match.url_name, "detail")
+        self.assertEqual(match.url_name.extra, {"viewset": issues, "team": team})
+        self.assertEqual(match.view_name, "portal:team:tickets:detail")
+        self.assertEqual(reverse(match.view_name, kwargs=match.kwargs), self.url)
+
+    def test_reverse_without_request(self):
+        issues = portal.team_path.viewset.issues_path.viewset
+        keys = {"org": "acme", "team_id": 7, "project": "web", "pk": 42}
+        self.assertEqual(issues.reverse("detail", kwargs=keys), self.url)
+        self.assertEqual(issues.reverse("detail", args=list(keys.values())), self.url)
+
+    def test_route_parameters_keep_path_order_and_explicit_values(self):
+        issues = portal.team_path.viewset.issues_path.viewset
+        keys = issues.get_route_kwargs(resolve(self.url), team_id=3, pk=51)
+        self.assertEqual(
+            list(keys.items()),
+            [("org", "acme"), ("team_id", 3), ("project", "web"), ("pk", 51)],
+        )
+        self.assertEqual(
+            issues.reverse("detail", kwargs=keys), "/portal/acme/3/web/issues/51/"
+        )
+
+    def test_redirect_skips_parameterized_and_empty_branches(self):
+        self.assertRedirects(self.client.get("/portal/"), "/portal/home/")
+
+    def test_only_declared_view_options_are_passed(self):
+        options = portal.filter_kwargs(
+            TemplateView, template_name=DEFAULT, extra_context=None, ignored=True
+        )
+        self.assertEqual(options, {"extra_context": None})
+
+    def test_automatic_app_name(self):
+        class MonthlyReportViewset(Viewset):
+            index_path = path("", page, name="index")
+
+        reports = Viewset(viewsets=[MonthlyReportViewset()])
+
+        class URLs:
+            urlpatterns = (path("reports/", reports.urls),)
+
+        with self.settings(ROOT_URLCONF=URLs):
+            self.assertEqual(
+                reports.viewsets[0].reverse("index"), "/reports/monthly_report/"
+            )
+
+    def test_constructor_can_replace_a_child_route(self):
+        team = Team(issues_path=route("<slug:repo>/", Issues()))
+        self.assertEqual(team.issues_path.viewset.extra_kwargs, ["repo"])
+        self.assertEqual(Team().issues_path.viewset.extra_kwargs, ["project"])
+
+    def test_route_needs_an_instance(self):
+        with self.assertRaisesRegex(ValueError, "viewset instance"):
+            route("broken/", Issues)

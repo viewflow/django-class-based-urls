@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="240" viewBox="0 0 1100 240" role="img" aria-labelledby="title">
+  <title id="title">Django Class-Based URLs</title>
+  <rect width="1100" height="240" rx="32" fill="#eaddff"/>
+  <g font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-weight="bold">
+    <text x="48" y="91" font-size="56" letter-spacing="-2.5" fill="#6851a4">Django</text>
+    <text x="44" y="176" font-size="71" letter-spacing="-2.2" fill="#211735">Class-Based URLs</text>
+  </g>
+  <g fill="none" stroke="#6851a4" stroke-width="22">
+    <path d="M770 120h40c64 0 48-60 114-60h84M810 120c64 0 48 60 114 60h46"/>
+  </g>
+  <rect x="699" y="52" width="136" height="136" rx="48" transform="rotate(-15 767 120)" fill="#6851a4"/>
+  <path d="M738 148l36-56m-14 56 36-56" fill="none" stroke="#eaddff" stroke-width="10" stroke-linecap="round" transform="rotate(-7 767 120)"/>
+  <g transform="translate(1002 70) scale(.93) rotate(15)" fill="#ffb4cc">
+    <rect x="-20" y="-57" width="40" height="114" rx="20"/>
+    <rect x="-20" y="-57" width="40" height="114" rx="20" transform="rotate(45)"/>
+    <rect x="-20" y="-57" width="40" height="114" rx="20" transform="rotate(90)"/>
+    <rect x="-20" y="-57" width="40" height="114" rx="20" transform="rotate(135)"/>
+    <circle r="17" fill="#71133c"/>
+  </g>
+  <path d="M932 177a48 48 0 0 1 48-48h72v42a48 48 0 0 1-48 48h-72z" fill="#006a60"/>
+  <circle cx="978" cy="174" r="17" fill="#94f5df"/>
+</svg>
