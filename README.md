@@ -13,190 +13,156 @@ You can build a custom admin site by combining and nesting reusable
 sections. A single class defines a section's CRUD routes, view settings
 and access rules. Subclasses can override individual views.
 
-Consider an atlas where editors review city and country records.
-The `AtlasSection` class provides list and detail pages for both models.
-Each section has its own queryset and permission.
+Consider an atlas where editors update population figures in the city
+directory. Each country has a read-only list of its own cities.
+The app builds its menu automatically from the same URL configuration.
 
-The atlas app uses a context processor to build its menu automatically
-from the registered sections. Editors see only the links they can access.
+In `atlas/sections.py`, cities and countries share the list and detail
+routes. Each section supplies its own queryset and permissions.
 
 ```python
-# atlas/sections.py
 from django.contrib.auth.decorators import permission_required
 from django.urls import path
-from django.views.generic import DetailView, ListView
+from django.views.generic import DetailView, ListView, UpdateView
 
 from atlas.models import City, Country
-from cburls import Viewset
+from cburls import Viewset, route
 
 
 class AtlasSection(Viewset):
-    title = None
-    queryset = None
-    permission = None
+    list_view_class = ListView
+    detail_view_class = DetailView
 
-    def protected_view(self, view_class):
-        protect = permission_required(self.permission, raise_exception=True)
-        return protect(view_class.as_view(queryset=self.queryset))
+    def menu_item(self):
+        return self.title, self.reverse("index")
+
+    def protected_view(self, view_class, *extra_permissions, **options):
+        permissions = self.permissions + extra_permissions
+        protect = permission_required(permissions, raise_exception=True)
+        return protect(view_class.as_view(queryset=self.queryset, **options))
 
     @property
     def index_path(self):
-        return path("", self.protected_view(ListView), name="index")
+        return path("", self.protected_view(self.list_view_class), name="index")
 
     @property
     def detail_path(self):
-        return path("<int:pk>/", self.protected_view(DetailView), name="detail")
+        view = self.protected_view(self.detail_view_class)
+        return path("<int:pk>/", view, name="detail")
+```
+
+When you first access `.urls`, `Viewset` builds and caches URL patterns
+from attributes ending in `_path`. Use `@property` for routes that depend
+on instance settings and a plain `path()` for fixed routes.
+
+## Add an edit page
+
+Editing requires both `view_city` and `change_city`. After saving,
+`EditCity` uses the section's namespace to redirect to the city detail page.
+
+```python
+class EditCity(UpdateView):
+    section = None
+    fields = ["population"]
+
+    def get_success_url(self):
+        return self.section.reverse("detail", kwargs={"pk": self.object.pk})
+
+
+class CityViewset(AtlasSection):
+    app_name = "cities"
+    title = "Cities"
+    queryset = City.objects.select_related("country")
+    permissions = ("atlas.view_city",)
 
     @property
-    def index_url(self):
-        return self.reverse("index")
+    def edit_path(self):
+        view = self.protected_view(EditCity, "atlas.change_city", section=self)
+        return path("<int:pk>/edit/", view, name="edit")
+```
+
+## Nest cities under a country
+
+For sections in `viewsets`, `app_name` supplies the URL prefix and
+default namespace. Here, `route()` captures `country_pk` in the prefix
+so the list and detail views can filter by country on each request.
+`CountryCities` explicitly requires both `view_country` and `view_city`.
+Setting `edit_path = None` removes the inherited edit route.
+
+```python
+class CountryScope:
+    def get_queryset(self):
+        return super().get_queryset().filter(country_id=self.kwargs["country_pk"])
 
 
-cities = AtlasSection(
-    app_name="cities",
-    title="Cities",
-    queryset=City.objects.select_related("country"),
-    permission="atlas.view_city",
-)
-countries = AtlasSection(
-    app_name="countries",
-    title="Countries",
-    queryset=Country.objects.all(),
-    permission="atlas.view_country",
-)
+class CountryCityList(CountryScope, ListView):
+    template_name = "atlas/country_cities.html"
 
-atlas = Viewset(app_name="atlas", viewsets=[cities, countries])
+
+class CountryCityDetail(CountryScope, DetailView):
+    pass
+
+
+class CountryCities(CityViewset):
+    list_view_class = CountryCityList
+    detail_view_class = CountryCityDetail
+    permissions = ("atlas.view_country", "atlas.view_city")
+    edit_path = None
+
+
+class CountryViewset(AtlasSection):
+    app_name = "countries"
+    title = "Countries"
+    queryset = Country.objects.all()
+    permissions = ("atlas.view_country",)
+    cities_path = route("<int:country_pk>/cities/", CountryCities())
+
+
+atlas = Viewset(app_name="atlas", viewsets=[CityViewset(), CountryViewset()])
 ```
 
 ```python
 # myproject/urls.py
 from django.urls import path
-
 from atlas.sections import atlas
 
 urlpatterns = [path("atlas/", atlas.urls)]
 ```
 
-Django's `path()` mounts the atlas at `/atlas/`. For sections registered
-through `viewsets`, `app_name` supplies the URL prefix and default namespace.
+Suppose city 42 belongs to country 7. A reader and an editor can both
+view cities and countries. Only the editor has `atlas.change_city`.
 
-When you first access `atlas.urls`, each `AtlasSection` instance builds
-and caches its URL patterns from the attributes ending in `_path`.
-Using `@property` defers the call to `as_view()` until the instance has
-its queryset and permission. A direct call in the class body would run
-before either instance exists.
+| URL | Reader | Editor |
+| --- | --- | --- |
+| `/atlas/cities/42/` | City details | City details |
+| `/atlas/cities/42/edit/` | 403 | Edit form |
+| `/atlas/countries/7/cities/` | Cities in country 7 | Cities in country 7 |
+| `/atlas/countries/7/cities/42/` | City details | City details |
+| `/atlas/countries/8/cities/42/` | 404 | 404 |
+| `/atlas/countries/7/cities/42/edit/` | 404 | 404 |
+
+The nested `cities` namespace comes from `CityViewset.app_name`.
+In `atlas/country_cities.html`, pass both keys to Django's `url` tag.
+
+```html
+{% for city in object_list %}
+  {% url 'atlas:countries:cities:detail' city.country_id city.pk as city_url %}
+  <a href="{{ city_url }}">{{ city.name }}</a>
+{% endfor %}
+```
 
 ## Build the site menu
 
-The menu follows the order of `atlas.viewsets`. A context processor
-filters those sections by the current user's permissions.
+The menu follows the order of `atlas.viewsets`. Children mounted with
+`route()` stay out of this list. Each section's `menu_item()` calls
+`self.reverse("index")` to resolve `atlas:cities:index` or `atlas:countries:index`.
+
+Register `atlas.sections.navigation` as a template context processor.
 
 ```python
-# atlas/context_processors.py
-from .sections import atlas
-
-
 def navigation(request):
-    sections = [
-        section for section in atlas.viewsets
-        if request.user.has_perm(section.permission)
-    ]
-    return {"atlas_menu": sections}
-```
-
-Register `"atlas.context_processors.navigation"` in the template engine's
-`OPTIONS["context_processors"]` list. The template can then read each
-section's title and URL.
-
-```html
-{% if atlas_menu %}
-<nav>
-  {% for section in atlas_menu %}
-    <a href="{{ section.index_url }}">{{ section.title }}</a>
-  {% endfor %}
-</nav>
-{% endif %}
-```
-
-The `index_url` property calls `self.reverse("index")` in both sections.
-The viewset supplies the full namespace, including the parent `atlas`.
-
-| Section | Django URL name | `section.index_url` |
-| --- | --- | --- |
-| Cities | `atlas:cities:index` | `/atlas/cities/` |
-| Countries | `atlas:countries:index` | `/atlas/countries/` |
-
-A user with only `atlas.view_city` sees **Cities** in the menu.
-Django's `permission_required` decorator protects both country views.
-For that user, `/atlas/countries/` and `/atlas/countries/42/` return a 403.
-
-## Nested routes
-
-Use `route()` to give a child viewset an explicit URL prefix. These
-children are separate from the parent's `viewsets` list, so the menu
-loop above skips them.
-
-For example, a newspaper offers daily and weekly editions for each city.
-Django passes the `city` captured by the parent route to each view.
-
-The weekly edition inherits the daily edition's archive route,
-overrides the front page and drops the crossword by setting
-`puzzle_path` to `None`.
-
-```python
-# myproject/urls.py
-from django.http import HttpResponse
-from django.urls import path
-
-from cburls import Viewset, route
-
-
-def page(request, city, title):
-    return HttpResponse(f"{city.title()} · {title}")
-
-
-class Daily(Viewset):
-    index_path = path("", page, {"title": "Front page"}, name="index")
-    archive_path = path("archive/", page, {"title": "Archive"}, name="archive")
-    puzzle_path = path("puzzle/", page, {"title": "Crossword"}, name="puzzle")
-
-    def archive_url(self, city):
-        return self.reverse("archive", kwargs={"city": city})
-
-
-class Weekly(Daily):
-    index_path = path("", page, {"title": "Week in review"}, name="index")
-    puzzle_path = None
-
-
-class Paper(Viewset):
-    daily_path = route("daily/", Daily(app_name="daily"))
-    weekly_path = route("weekly/", Weekly(app_name="weekly"))
-
-
-paper = Paper()
-urlpatterns = [path("<slug:city>/", paper.urls)]
-```
-
-| Path | Response |
-| --- | --- |
-| `/london/daily/` | London · Front page |
-| `/london/weekly/` | London · Week in review |
-| `/london/daily/archive/` | London · Archive |
-| `/london/weekly/archive/` | London · Archive |
-| `/london/daily/puzzle/` | London · Crossword |
-| `/london/weekly/puzzle/` | 404 Not Found |
-
-You can build archive links without an HTTP request. Each `route()`
-exposes the mounted instance as `.viewset`. The same `archive_url()`
-method resolves `"archive"` in each instance's namespace.
-
-```python
-daily = paper.daily_path.viewset
-weekly = paper.weekly_path.viewset
-
-assert daily.archive_url("london") == "/london/daily/archive/"
-assert weekly.archive_url("london") == "/london/weekly/archive/"
+    visible = [s for s in atlas.viewsets if request.user.has_perms(s.permissions)]
+    return {"atlas_menu": [section.menu_item() for section in visible]}
 ```
 
 ## Installation
