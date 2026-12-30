@@ -4,12 +4,15 @@
 # This work is dual-licensed under AGPL defined in file 'LICENSE' with
 # LICENSE_EXCEPTION and the Commercial license defined in file 'COMM-LICENSE',
 # which is part of this source code package.
+from __future__ import annotations
+
 import copy
 import types
 import warnings
-from collections import OrderedDict, defaultdict, namedtuple
+from collections import OrderedDict, defaultdict
+from collections.abc import Mapping, Sequence
 from functools import lru_cache
-from typing import Any, Optional
+from typing import Any, ClassVar, Generic, NamedTuple, TypeVar
 
 from django.urls import (
     ResolverMatch,
@@ -22,6 +25,7 @@ from django.urls import (
     reverse,
 )
 from django.urls.resolvers import RoutePattern
+from django.utils.functional import Promise
 from django.views.generic import RedirectView
 
 from .utils import (
@@ -31,21 +35,26 @@ from .utils import (
     strip_suffixes,
 )
 
+type _URL = URLPattern | URLResolver
+type _URLConf = tuple[Sequence[_URL], str | None, str | None]
+
 
 class _UrlName(str):
     """Carry the matched viewsets through Django's outer URL resolvers."""
 
-    def __init__(self, value):
-        self.extra = {}
+    def __init__(self, value: str | None) -> None:
+        self.extra: dict[str, object] = {}
 
 
 class _URLResolver(URLResolver):
-    def __init__(self, *args, **kwargs) -> None:
-        self.extra = kwargs.pop("extra", {})
-        super().__init__(*args, **kwargs)
+    def __init__(
+        self, pattern: RoutePattern, urls: Sequence[_URL], *, extra: dict[str, object]
+    ) -> None:
+        self.extra = extra
+        super().__init__(pattern, urls)
 
-    def resolve(self, *args, **kwargs) -> ResolverMatch:
-        result = super().resolve(*args, **kwargs)
+    def resolve(self, path: str | Promise) -> ResolverMatch:
+        result = super().resolve(str(path))
         if not isinstance(result.url_name, _UrlName):
             result.url_name = _UrlName(result.url_name)
 
@@ -54,11 +63,11 @@ class _URLResolver(URLResolver):
 
 
 @lru_cache
-def _mount_namespaces(resolver):
+def _mount_namespaces(resolver: URLResolver) -> dict[int, str]:
     """Index the full namespace of each outer viewset once per URLconf."""
-    mounts = defaultdict(set)
+    mounts: defaultdict[int, set[str]] = defaultdict(set)
 
-    def visit(resolver, names):
+    def visit(resolver: URLResolver, names: tuple[str, ...]) -> None:
         for pattern in resolver.url_patterns:
             if isinstance(pattern, _URLResolver):
                 # Nested route() declarations already have a parent chain.
@@ -71,18 +80,6 @@ def _mount_namespaces(resolver):
     visit(resolver, ())
     # A reused instance can have several mounts. Don't pick one by URL order.
     return {key: names.pop() for key, names in mounts.items() if len(names) == 1}
-
-
-Route = namedtuple("Route", ["prefix", "viewset"])
-
-
-def route(prefix, viewset: "BaseViewset") -> Route:
-    """Mount a child viewset, e.g. cities_path = route("cities/", CityViewset())."""
-    if not isinstance(viewset, BaseViewset):
-        raise ValueError(
-            f"route(...) second argument should be a viewset instance, got {viewset} instead"
-        )
-    return Route(prefix, viewset)
 
 
 class BaseViewset:
@@ -105,17 +102,17 @@ class BaseViewset:
         self._parent: BaseViewset | None = None
 
     @property
-    def parent(self) -> Optional["BaseViewset"]:
+    def parent(self) -> BaseViewset | None:
         """
         Get the parent viewset.
 
         Returns:
-            Optional[BaseViewset]: The parent viewset, if any.
+            The parent viewset, if any.
         """
         return self._parent
 
     @parent.setter
-    def parent(self, value: "BaseViewset") -> None:
+    def parent(self, value: BaseViewset) -> None:
         """
         Set the parent viewset. This can only be set once.
 
@@ -139,12 +136,12 @@ class BaseViewset:
         self._parent = value
 
     @property
-    def urls(self):
+    def urls(self) -> _URLConf:
         raise NotImplementedError("Subclass should override this")
 
     def get_route_kwargs(
-        self, match: ResolverMatch | None, /, **kwargs
-    ) -> dict[str, Any]:
+        self, match: ResolverMatch | None, /, **kwargs: object
+    ) -> dict[str, object]:
         """Fill missing route parameters from the current URL match.
 
         Views and the reverse template tag pass explicit values such as pk
@@ -164,8 +161,8 @@ class BaseViewset:
     def reverse(
         self,
         viewname: str,
-        args: list[Any] | None = None,
-        kwargs: dict[str, Any] | None = None,
+        args: Sequence[object] | None = None,
+        kwargs: Mapping[str, object] | None = None,
         current_app: str | None = None,
     ) -> str:
         """Reverse a local route name on this mounted viewset, without a request.
@@ -179,7 +176,7 @@ class BaseViewset:
         fill in the parent parameters from the current URL.
         """
         names = [viewname]
-        current = self
+        current: BaseViewset | None = self
         while current is not None:
             namespace = current.namespace or current.app_name
             if current.parent is None and current.parent_namespace is None:
@@ -195,15 +192,41 @@ class BaseViewset:
             ":".join(reversed(names)), args=args, kwargs=kwargs, current_app=current_app
         )
 
-    def has_view_permission(self, user, obj=None):
+    def has_view_permission(self, user: object, obj: object | None = None) -> bool:
         """Allow access by default. Applications can override this hook."""
         return True
+
+
+_V_co = TypeVar("_V_co", bound=BaseViewset, covariant=True)
+
+
+# mypy doesn't infer covariance for a generic named tuple.
+class Route(NamedTuple, Generic[_V_co]):  # noqa: UP046
+    prefix: str
+    viewset: _V_co
+
+
+def route[V: BaseViewset](prefix: str, viewset: V) -> Route[V]:
+    """Mount a child viewset, e.g. cities_path = route("cities/", CityViewset())."""
+    if not isinstance(viewset, BaseViewset):
+        raise ValueError(
+            f"route(...) second argument should be a viewset instance, got {viewset} instead"
+        )
+    return Route(prefix, viewset)
+
+
+type _Entry = _URL | Route[BaseViewset]
 
 
 class ViewsetMeta(type):
     """Collect paths in declaration order, with subclass overrides first."""
 
-    def __new__(mcs, name, bases, attrs):
+    declared_patterns: OrderedDict[str, object]
+    own_declared_patterns: OrderedDict[str, object]
+
+    def __new__(
+        mcs, name: str, bases: tuple[type, ...], attrs: dict[str, Any]
+    ) -> ViewsetMeta:
         # Paths declared in this class body, in declaration order.
         own_declared_patterns = OrderedDict(
             (key, value)
@@ -246,14 +269,37 @@ class Viewset(BaseViewset, metaclass=ViewsetMeta):
     gets its own children, so reverse URLs on the instance under that mount.
     """
 
-    viewsets = None
-    urlpatterns = None
+    viewsets: list[BaseViewset] | None = None
+    urlpatterns: Sequence[_Entry] | None = None
+    declared_patterns: ClassVar[OrderedDict[str, object]]
+    own_declared_patterns: ClassVar[OrderedDict[str, object]]
 
-    def __init__(self, **initkwargs):
+    def __init__(
+        self,
+        *,
+        app_name: str | None = DEFAULT,
+        namespace: str | None = DEFAULT,
+        parent_namespace: str | None = DEFAULT,
+        viewsets: Sequence[BaseViewset] | None = DEFAULT,
+        urlpatterns: Sequence[_Entry] | None = DEFAULT,
+        **initkwargs: object,
+    ) -> None:
         super().__init__()
-        self._urls_cache = None
+        self._urls_cache: list[_URL] | None = None
 
-        # customize instance attributes
+        # An explicit None clears a value inherited from the class.
+        if app_name is not DEFAULT:
+            self.app_name = app_name
+        if namespace is not DEFAULT:
+            self.namespace = namespace
+        if parent_namespace is not DEFAULT:
+            self.parent_namespace = parent_namespace
+        if viewsets is not DEFAULT:
+            self.viewsets = list(viewsets) if viewsets is not None else None
+        if urlpatterns is not DEFAULT:
+            self.urlpatterns = urlpatterns
+
+        # Subclasses may declare additional options as class attributes.
         for key, value in initkwargs.items():
             if key.startswith("_"):
                 raise TypeError(
@@ -270,10 +316,10 @@ class Viewset(BaseViewset, metaclass=ViewsetMeta):
 
         self._clone_children()
 
-    def _clone_children(self):
+    def _clone_children(self) -> None:
         # A mount owns the entire route tree. Sharing a grandchild would
         # make its reverse() follow the last site that registered it.
-        def clone(viewset):
+        def clone(viewset: BaseViewset) -> BaseViewset:
             child = copy.copy(viewset)
             if isinstance(child, Viewset):
                 child._parent = None
@@ -281,7 +327,7 @@ class Viewset(BaseViewset, metaclass=ViewsetMeta):
                 child._clone_children()
             return child
 
-        self._children = []
+        self._children: list[BaseViewset] = []
         # clone additional routes
         if self.viewsets:
             self.viewsets = [clone(viewset) for viewset in self.viewsets]
@@ -296,25 +342,22 @@ class Viewset(BaseViewset, metaclass=ViewsetMeta):
                 setattr(self, attr_name, Route(attr_value.prefix, viewset))
                 self._children.append(viewset)
 
-    def _create_url_pattern(self, value):
+    def _create_url_pattern(self, value: _Entry) -> _URL:
         if isinstance(value, (URLPattern, URLResolver)):
             return value
         elif isinstance(value, Route):
             value.viewset.parent = self
             patterns, app_name, namespace = value.viewset.urls
-            pattern = path(
-                value.prefix if value.prefix else "",
-                include((patterns, app_name), namespace=namespace),
-            )
-            return pattern
+            urlconf = (patterns, app_name) if app_name is not None else list(patterns)
+            return path(value.prefix or "", include(urlconf, namespace=namespace))
         else:
             raise ValueError(f"{self.__class__.__name__} got unknown url entry {value}")
 
-    def _get_urls(self):
+    def _get_urls(self) -> list[_URL]:
         """
         Collect URLs from the instance attributes.
         """
-        urlpatterns = []
+        urlpatterns: list[_URL] = []
 
         # url overrides
         for url_entry in self.urlpatterns or []:
@@ -343,10 +386,10 @@ class Viewset(BaseViewset, metaclass=ViewsetMeta):
 
         return urlpatterns
 
-    def _get_resolver_extra(self):
+    def _get_resolver_extra(self) -> dict[str, object]:
         return {"viewset": self}
 
-    def filter_kwargs(self, view_class, **kwargs):
+    def filter_kwargs[T](self, view_class: type, **kwargs: T) -> dict[str, T]:
         """Keep declared view options, omitting values set to DEFAULT."""
         return {
             name: value
@@ -356,7 +399,7 @@ class Viewset(BaseViewset, metaclass=ViewsetMeta):
         }
 
     @property
-    def urls(self):
+    def urls(self) -> _URLConf:
         namespace = self.namespace
         if namespace is None:
             namespace = self.app_name
@@ -370,7 +413,7 @@ class Viewset(BaseViewset, metaclass=ViewsetMeta):
         return [resolver], self.app_name, namespace
 
 
-def _get_index_url(patterns, prefix="./"):
+def _get_index_url(patterns: Sequence[_URL], prefix: str = "./") -> str | None:
     """Find a concrete destination without guessing path parameters."""
     for pattern in sorted(
         patterns, key=lambda item: getattr(item, "name", "") != "index"
@@ -388,12 +431,13 @@ def _get_index_url(patterns, prefix="./"):
                 return result
         elif getattr(pattern.callback, "view_class", None) is not _IndexRedirectView:
             return target
+    return None
 
 
 class _IndexRedirectView(RedirectView):
-    viewset = None
+    viewset: BaseViewset | None = None
 
-    def get_redirect_url(self, *args, **kwargs):
+    def get_redirect_url(self, *args: Any, **kwargs: Any) -> str | None:
         if self.viewset:
             redirect = _get_index_url(self.viewset.urls[0])
             if redirect is None:
@@ -412,5 +456,5 @@ class IndexViewMixin(metaclass=ViewsetMeta):
     """
 
     @property
-    def index_path(self):
+    def index_path(self) -> URLPattern:
         return path("", _IndexRedirectView.as_view(viewset=self), name="index")

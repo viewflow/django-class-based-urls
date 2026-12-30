@@ -6,26 +6,35 @@
 # which is part of this source code package.
 
 import re
-from typing import Any
+from collections.abc import Iterable, Iterator
+from typing import Any, overload
 
 
 class MARKER:
     """A named value that can't be mixed up with real data."""
 
-    def __init__(self, marker: str):
+    def __init__(self, marker: str) -> None:
         self.marker = marker
 
-    def __iter__(self):
+    def __iter__(self) -> Iterator[object]:
         return iter(())
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return self.marker
 
 
 DEFAULT: Any = MARKER("DEFAULT")
 
 
-def first_not_default(*args):
+@overload
+def first_not_default() -> None: ...
+
+
+@overload
+def first_not_default[T](first: T, /, *args: T) -> T: ...
+
+
+def first_not_default[T](*args: T) -> T | None:
     """
     Return the first argument that is not the `DEFAULT` marker. If all arguments
     are `DEFAULT`, return the last one.
@@ -36,10 +45,10 @@ def first_not_default(*args):
     for arg in args:
         if arg is not DEFAULT:
             return arg
-    return arg
+    return args[-1]
 
 
-def camel_case_to_underscore(name):
+def camel_case_to_underscore(name: str) -> str:
     """
     Convert a camel-cased string to an underscore-separated string.
     For example, 'SomeString' becomes 'some_string'.
@@ -50,7 +59,7 @@ def camel_case_to_underscore(name):
     ).lower()
 
 
-def strip_suffixes(word, suffixes):
+def strip_suffixes(word: str, suffixes: Iterable[str]) -> str:
     """
     Strip the specified suffixes from the given word.
     Never strip the whole word to an empty string.

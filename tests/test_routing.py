@@ -109,6 +109,40 @@ class RoutingTests(SimpleTestCase):
         self.assertEqual(team.issues_path.viewset.extra_kwargs, ["repo"])
         self.assertEqual(Team().issues_path.viewset.extra_kwargs, ["project"])
 
+    def test_explicit_none_clears_inherited_options(self):
+        class Directory(Viewset):
+            app_name = "directory"
+            namespace = "public"
+            parent_namespace = "portal"
+            viewsets = [Issues()]
+            urlpatterns = [path("", page, name="home")]
+
+        empty = Directory(
+            app_name=None,
+            namespace=None,
+            parent_namespace=None,
+            viewsets=None,
+            urlpatterns=None,
+        )
+        self.assertEqual(empty.urls[1:], (None, None))
+        self.assertIsNone(empty.parent_namespace)
+        self.assertEqual(empty.urls[0][0].url_patterns, [])
+
+        directory = Directory()
+        self.assertEqual(directory.urls[1:], ("directory", "public"))
+        self.assertEqual(directory.parent_namespace, "portal")
+        self.assertEqual(len(directory.urls[0][0].url_patterns), 2)
+
+    def test_constructor_still_validates_custom_options(self):
+        class Section(Viewset):
+            title = "Cities"
+
+        self.assertEqual(Section(title="Countries").title, "Countries")
+        with self.assertRaisesRegex(TypeError, "invalid keyword"):
+            Section(unknown=True)
+        with self.assertRaisesRegex(TypeError, "private"):
+            Section(_parent=Team())
+
     def test_route_needs_an_instance(self):
         with self.assertRaisesRegex(ValueError, "viewset instance"):
             route("broken/", Issues)

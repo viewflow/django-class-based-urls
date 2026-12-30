@@ -2,7 +2,7 @@
 
 [![Tests](https://github.com/viewflow/django-class-based-urls/actions/workflows/tests.yml/badge.svg)](https://github.com/viewflow/django-class-based-urls/actions/workflows/tests.yml)
 [![PyPI](https://img.shields.io/pypi/v/django-class-based-urls?style=flat-square&color=eaddff&labelColor=352552)](https://pypi.org/project/django-class-based-urls/)
-[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-eaddff?style=flat-square&labelColor=352552)](https://github.com/viewflow/django-class-based-urls/blob/main/pyproject.toml)
+[![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-eaddff?style=flat-square&labelColor=352552)](https://github.com/viewflow/django-class-based-urls/blob/main/pyproject.toml)
 [![Django 5.2+](https://img.shields.io/badge/Django-5.2%2B-eaddff?style=flat-square&labelColor=352552)](https://github.com/viewflow/django-class-based-urls/blob/main/pyproject.toml)
 [![AGPLv3 with exception](https://img.shields.io/badge/AGPLv3-with_exception-94f5df?style=flat-square&labelColor=352552)](https://github.com/viewflow/django-class-based-urls/blob/main/LICENSE_EXCEPTION)
 
