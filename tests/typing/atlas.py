@@ -11,7 +11,7 @@ from cburls.utils import first_not_default
 
 class CityViewset(Viewset[BaseViewset, "CountryViewset"]):
     app_name = "cities"
-    template_name = "cities/detail.html"
+    template_name: str = "cities/detail.html"
 
     def country_title(self) -> str:
         return self.parent.title if self.parent else ""
