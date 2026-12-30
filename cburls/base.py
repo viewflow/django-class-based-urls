@@ -7,13 +7,25 @@
 from __future__ import annotations
 
 import copy
+import inspect
 import sys
 import types
 import warnings
 from collections import OrderedDict, defaultdict
 from collections.abc import Mapping, Sequence
+from dataclasses import InitVar
 from functools import lru_cache
-from typing import Any, ClassVar, Generic, NamedTuple, overload
+from typing import (
+    Any,
+    ClassVar,
+    Generic,
+    NamedTuple,
+    TypedDict,
+    Unpack,
+    dataclass_transform,
+    get_origin,
+    overload,
+)
 
 from django.urls import (
     ResolverMatch,
@@ -36,6 +48,9 @@ from .utils import (
     list_path_components,
     strip_suffixes,
 )
+
+if sys.version_info >= (3, 14):
+    from annotationlib import Format
 
 if sys.version_info >= (3, 13):
     from typing import TypeVar
@@ -246,9 +261,56 @@ def route[V: BaseViewset[Any]](prefix: str, viewset: V) -> Route[V]:
 type _Entry = _URL | Route[BaseViewset[Any]]
 
 
+def _constructor_fields(cls: type) -> tuple[set[str], tuple[str, ...]]:
+    """Collect public data defaults and required options without running descriptors."""
+    attrs: dict[str, object] = {}
+    annotations: dict[str, object] = {}
+    for base in reversed(cls.__mro__):
+        attrs.update(vars(base))
+        # Forward references may point at classes not yet defined.
+        if sys.version_info >= (3, 14):
+            annotations.update(inspect.get_annotations(base, format=Format.STRING))
+        else:
+            annotations.update(inspect.get_annotations(base))
+
+    options = {
+        key
+        for key, value in attrs.items()
+        if not key.startswith("_")
+        and not inspect.isroutine(value)
+        and not isinstance(value, property)
+    }
+    required: list[str] = []
+    for key, hint in annotations.items():
+        if key.startswith("_"):
+            continue
+        if (
+            get_origin(hint) is ClassVar
+            or hint is ClassVar
+            or isinstance(hint, str)
+            and hint.partition("[")[0] in ("ClassVar", "typing.ClassVar")
+        ):
+            options.discard(key)
+        elif key not in attrs:
+            options.add(key)
+            required.append(key)
+    options.discard("extra_kwargs")  # Derived from the route prefix.
+    return options, tuple(required)
+
+
+def _init_arg[T](*, alias: str, default: T) -> T:
+    """Describe a constructor parameter whose stored value has a different type."""
+    return default
+
+
+@dataclass_transform(
+    kw_only_default=True, eq_default=False, field_specifiers=(_init_arg,)
+)
 class ViewsetMeta(type):
     """Collect paths in declaration order, with subclass overrides first."""
 
+    _options: set[str]
+    _required_options: tuple[str, ...]
     declared_patterns: OrderedDict[str, object]
     own_declared_patterns: OrderedDict[str, object]
 
@@ -265,6 +327,7 @@ class ViewsetMeta(type):
         attrs["own_declared_patterns"] = own_declared_patterns
 
         new_class = super().__new__(mcs, name, bases, attrs)
+        new_class._options, new_class._required_options = _constructor_fields(new_class)
 
         # Own paths first (so a class can override which view answers the index
         # url), then the bases' *already collected* order. Taking it from the
@@ -277,6 +340,11 @@ class ViewsetMeta(type):
         for base in reversed(bases):
             for key, value in getattr(base, "declared_patterns", {}).items():
                 declared_patterns.setdefault(key, value)
+
+        # An annotated route without a default comes from the constructor.
+        for key in new_class._required_options:
+            if key.endswith("_path") and not key.startswith("get_"):
+                declared_patterns.setdefault(key, DEFAULT)
 
         # `some_path = None` in a subclass drops the inherited path. The value
         # kept above is the most derived one, so a re-declaration further down
@@ -293,17 +361,34 @@ class ViewsetMeta(type):
 _Child = TypeVar("_Child", bound=BaseViewset[Any], default=BaseViewset[Any])
 
 
+class _ViewsetOptions(TypedDict, total=False):
+    app_name: str | None | Default
+    namespace: str | None | Default
+    parent_namespace: str | None | Default
+    urlpatterns: Sequence[_Entry] | None | Default
+
+
 class Viewset(BaseViewset[_Parent], Generic[_Child, _Parent], metaclass=ViewsetMeta):
     """Group Django URL patterns and child viewsets in attributes ending in _path.
 
     Declare a view with path() and a child viewset with route(). Each mount
     gets its own children, so reverse URLs on the instance under that mount.
 
+    Annotate class attributes to declare keyword-only options, for example
+    ``template_name: str = "cities/list.html"``. Inherited fields and mixins
+    with ``ViewsetMeta`` participate in the generated constructor signature.
+
     The first type parameter describes entries in ``viewsets``. The second
     describes the parent, e.g. ``Viewset[CityViewset, Atlas]``. Both are optional.
     """
 
-    viewsets: Sequence[_Child]
+    app_name: str | None = None
+    namespace: str | None = None
+    parent_namespace: str | None = None
+    # None clears inherited sections. Readers always see a sequence.
+    _sections: InitVar[Sequence[_Child] | None | Default] = _init_arg(
+        alias="viewsets", default=DEFAULT
+    )
     urlpatterns: Sequence[_Entry] | None = None
     declared_patterns: ClassVar[OrderedDict[str, object]]
     own_declared_patterns: ClassVar[OrderedDict[str, object]]
@@ -311,40 +396,24 @@ class Viewset(BaseViewset[_Parent], Generic[_Child, _Parent], metaclass=ViewsetM
     def __init__(
         self,
         *,
-        app_name: str | None | Default = DEFAULT,
-        namespace: str | None | Default = DEFAULT,
-        parent_namespace: str | None | Default = DEFAULT,
         viewsets: Sequence[_Child] | None | Default = DEFAULT,
-        urlpatterns: Sequence[_Entry] | None | Default = DEFAULT,
-        **initkwargs: object,
+        **options: Unpack[_ViewsetOptions],
     ) -> None:
         super().__init__()
         self._urls_cache: list[_URL] | None = None
+        self.viewsets: Sequence[_Child]
 
-        # An explicit None clears a value inherited from the class.
-        if app_name is not DEFAULT:
-            self.app_name = app_name
-        if namespace is not DEFAULT:
-            self.namespace = namespace
-        if parent_namespace is not DEFAULT:
-            self.parent_namespace = parent_namespace
-        if urlpatterns is not DEFAULT:
-            self.urlpatterns = urlpatterns
-
-        # Subclasses may declare additional options as class attributes.
-        for key, value in initkwargs.items():
+        cls = type(self)
+        for key, value in options.items():
             if key.startswith("_"):
-                raise TypeError(
-                    f"You tried to pass the private {key} name as a "
-                    f"keyword argument to {self.__class__.__name__}(). Don't do that."
-                )
-            if not hasattr(self.__class__, key):
-                raise TypeError(
-                    f"{self.__class__.__name__}() received an invalid keyword {key}. Viewset constructor "
-                    "only accepts arguments that are already "
-                    "attributes of the class."
-                )
-            setattr(self, key, value)
+                raise TypeError(f"{cls.__name__}() received a private keyword {key!r}")
+            if key not in cls._options:
+                raise TypeError(f"{cls.__name__}() received an invalid keyword {key!r}")
+            if value is not DEFAULT:
+                setattr(self, key, value)
+        for key in cls._required_options:
+            if options.get(key, DEFAULT) is DEFAULT:
+                raise TypeError(f"{cls.__name__}() missing required keyword {key!r}")
 
         self._clone_children(viewsets)
 
@@ -401,7 +470,9 @@ class Viewset(BaseViewset[_Parent], Generic[_Child, _Parent], metaclass=ViewsetM
 
         # clone route instances
         for attr_name in self.declared_patterns:
-            attr_value = self.__dict__.get(attr_name, getattr(type(self), attr_name))
+            attr_value = self.__dict__.get(
+                attr_name, getattr(type(self), attr_name, None)
+            )
             if isinstance(attr_value, Route):
                 setattr(self, attr_name, self._clone_route(attr_value))
 
