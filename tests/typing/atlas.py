@@ -12,6 +12,7 @@ from cburls.utils import first_not_default
 class CityViewset(Viewset[BaseViewset, "CountryViewset"]):
     app_name = "cities"
     template_name: str = "cities/detail.html"
+    export_path = path("export/", TemplateView.as_view(), name="export")
 
     def country_title(self) -> str:
         return self.parent.title if self.parent else ""
@@ -30,6 +31,25 @@ class CountryViewset(IndexViewMixin, Viewset[CityViewset]):
         CityViewset(namespace="local", template_name="local/detail.html"),
     )
 
+
+class CityList(CityViewset, exclude_paths=["export_path", "detail_path"]):
+    pass
+
+
+class CityDirectory(CityList):
+    @property
+    def detail_path(self) -> URLPattern:
+        return super().detail_path
+
+
+class CountryList(CountryViewset, exclude_paths=["cities_path"]):
+    pass
+
+
+assert_type(CityList(namespace="list").template_name, str)
+assert_type(CityViewset().export_path, URLPattern)
+assert_type(CityDirectory().detail_path, URLPattern)
+assert not CountryList().children
 
 countries = CountryViewset(viewsets=[CityViewset()])
 atlas = Viewset(app_name="atlas", viewsets=[countries])

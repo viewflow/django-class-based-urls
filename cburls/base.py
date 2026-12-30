@@ -315,7 +315,12 @@ class ViewsetMeta(type):
     own_declared_patterns: OrderedDict[str, object]
 
     def __new__(
-        mcs, name: str, bases: tuple[type, ...], attrs: dict[str, Any]
+        mcs,
+        name: str,
+        bases: tuple[type, ...],
+        attrs: dict[str, Any],
+        *,
+        exclude_paths: Sequence[str] = (),
     ) -> ViewsetMeta:
         # Paths declared in this class body, in declaration order.
         own_declared_patterns = OrderedDict(
@@ -341,14 +346,23 @@ class ViewsetMeta(type):
             for key, value in getattr(base, "declared_patterns", {}).items():
                 declared_patterns.setdefault(key, value)
 
+        # Exclude a route from this URLconf without overriding its Python attribute.
+        if isinstance(exclude_paths, str):
+            exclude_paths = (exclude_paths,)
+        for key in exclude_paths:
+            if key in own_declared_patterns or key not in declared_patterns:
+                raise TypeError(f"{name} can only exclude inherited paths, got {key!r}")
+            own_declared_patterns[key] = None
+
         # An annotated route without a default comes from the constructor.
         for key in new_class._required_options:
             if key.endswith("_path") and not key.startswith("get_"):
                 declared_patterns.setdefault(key, DEFAULT)
 
-        # `some_path = None` in a subclass drops the inherited path. The value
-        # kept above is the most derived one, so a re-declaration further down
-        # the MRO stays dropped only if the derived class asked for it.
+        # Keep the order above, but choose the declaration by Python's MRO.
+        # Another branch of a diamond can still list an excluded path.
+        for base in reversed(new_class.__mro__):
+            declared_patterns.update(vars(base).get("own_declared_patterns", {}))
         new_class.declared_patterns = OrderedDict(
             (key, value)
             for key, value in declared_patterns.items()
@@ -373,6 +387,9 @@ class Viewset(BaseViewset[_Parent], Generic[_Child, _Parent], metaclass=ViewsetM
 
     Declare a view with path() and a child viewset with route(). Each mount
     gets its own children, so reverse URLs on the instance under that mount.
+
+    Use ``class ReadOnly(Cities, exclude_paths=["edit_path"])`` to omit an
+    inherited route. A subclass can restore it by declaring the path again.
 
     Annotate class attributes to declare keyword-only options, for example
     ``template_name: str = "cities/list.html"``. Inherited fields and mixins
