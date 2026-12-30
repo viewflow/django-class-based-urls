@@ -69,6 +69,21 @@ class RoutingTests(SimpleTestCase):
     def test_redirect_skips_parameterized_and_empty_branches(self):
         self.assertRedirects(self.client.get("/portal/"), "/portal/home/")
 
+    def test_index_under_a_parameterized_parent(self):
+        class Calendar(Viewset):
+            app_name = "calendar"
+            index_path = path("", page, name="index")
+
+        class Office(IndexViewMixin, Viewset):
+            calendar_path = route("calendar/", Calendar())
+
+        class URLs:
+            urlpatterns = (path("<int:office>/", Office().urls),)
+
+        with self.settings(ROOT_URLCONF=URLs):
+            url = reverse("calendar:index", kwargs={"office": 7})
+            self.assertRedirects(self.client.get("/7/"), url)
+
     def test_only_declared_view_options_are_passed(self):
         options = portal.filter_kwargs(
             TemplateView, template_name=DEFAULT, extra_context=None, ignored=True

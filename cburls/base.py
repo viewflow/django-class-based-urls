@@ -376,9 +376,14 @@ def _get_index_url(patterns, prefix="./"):
     for pattern in sorted(
         patterns, key=lambda item: getattr(item, "name", "") != "index"
     ):
-        if not isinstance(pattern.pattern, RoutePattern) or pattern.pattern.converters:
+        if not isinstance(pattern.pattern, RoutePattern):
             continue
-        target = prefix + pattern.pattern._route
+        # Django can copy parent converters onto a namespaced child resolver.
+        # Only parameters in the local segment need a value for this redirect.
+        segment = str(pattern.pattern)
+        if list_path_components(segment):
+            continue
+        target = prefix + segment
         if isinstance(pattern, URLResolver):
             if result := _get_index_url(pattern.url_patterns, target):
                 return result
