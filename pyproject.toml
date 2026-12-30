@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "django-class-based-urls"
-version = "0.1.0"
+version = "26.53.0"
 description = "Organize Django URL patterns with classes, inheritance and composition."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -21,8 +21,10 @@ classifiers = [
 ]
 
 [project.urls]
+Documentation = "https://github.com/viewflow/django-class-based-urls#readme"
 Repository = "https://github.com/viewflow/django-class-based-urls"
 Issues = "https://github.com/viewflow/django-class-based-urls/issues"
+Changelog = "https://github.com/viewflow/django-class-based-urls/releases"
 
 [tool.setuptools]
 packages = ["cburls"]

@@ -1,9 +1,10 @@
-# ![Django Class-Based URLs](assets/cburls.svg)
+# ![Django Class-Based URLs](https://raw.githubusercontent.com/viewflow/django-class-based-urls/main/assets/cburls.svg)
 
 [![Tests](https://github.com/viewflow/django-class-based-urls/actions/workflows/tests.yml/badge.svg)](https://github.com/viewflow/django-class-based-urls/actions/workflows/tests.yml)
-[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-eaddff?style=flat-square&labelColor=352552)](pyproject.toml)
-[![Django 5.2+](https://img.shields.io/badge/Django-5.2%2B-eaddff?style=flat-square&labelColor=352552)](pyproject.toml)
-[![AGPLv3 with exception](https://img.shields.io/badge/AGPLv3-with_exception-94f5df?style=flat-square&labelColor=352552)](LICENSE_EXCEPTION)
+[![PyPI](https://img.shields.io/pypi/v/django-class-based-urls?style=flat-square&color=eaddff&labelColor=352552)](https://pypi.org/project/django-class-based-urls/)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-eaddff?style=flat-square&labelColor=352552)](https://github.com/viewflow/django-class-based-urls/blob/main/pyproject.toml)
+[![Django 5.2+](https://img.shields.io/badge/Django-5.2%2B-eaddff?style=flat-square&labelColor=352552)](https://github.com/viewflow/django-class-based-urls/blob/main/pyproject.toml)
+[![AGPLv3 with exception](https://img.shields.io/badge/AGPLv3-with_exception-94f5df?style=flat-square&labelColor=352552)](https://github.com/viewflow/django-class-based-urls/blob/main/LICENSE_EXCEPTION)
 
 **Django Class-Based URLs** is a Python library for declarative URL
 configuration. It does for entire sections of a site what Django's
@@ -168,7 +169,7 @@ def navigation(request):
 ## Installation
 
 ```sh
-python -m pip install git+https://github.com/viewflow/django-class-based-urls.git
+python -m pip install django-class-based-urls
 ```
 
 Django is the only dependency. There's nothing to add to `INSTALLED_APPS`.
@@ -192,9 +193,8 @@ so you can use it in any Django project.
 
 ## License
 
-Django Class-Based URLs is available under the [GNU AGPL v3 or later](LICENSE)
-with the [Viewflow Library Exception](LICENSE_EXCEPTION).
+Django Class-Based URLs is available under the [GNU AGPL v3 or later](https://github.com/viewflow/django-class-based-urls/blob/main/LICENSE) with the [Viewflow Library Exception](https://github.com/viewflow/django-class-based-urls/blob/main/LICENSE_EXCEPTION).
 The exception lets you distribute a separate proprietary application
 linked to an unmodified copy of the library.
 
-For a [commercial license](COMM-LICENSE), visit [Viewflow](https://viewflow.io/).
+For a [commercial license](https://github.com/viewflow/django-class-based-urls/blob/main/COMM-LICENSE), visit [Viewflow](https://viewflow.io/).
