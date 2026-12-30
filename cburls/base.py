@@ -90,8 +90,12 @@ class _URLResolver(URLResolver):
         super().__init__(pattern, urls)
 
     def check(self) -> list[checks.CheckMessage]:
+        from .checks import check_routes
+
         messages = super().check()
         child = self.extra.get("viewset")
+        if isinstance(child, Viewset) and child.parent is None:
+            messages.extend(check_routes(self, child))
         if isinstance(child, Viewset) and child.parent is not None:
             expected = _parent_types(type(child))
             if expected and not isinstance(child.parent, expected):
