@@ -33,6 +33,7 @@ class CountryViewset(IndexViewMixin, Viewset[CityViewset]):
 
 countries = CountryViewset(viewsets=[CityViewset()])
 atlas = Viewset(app_name="atlas", viewsets=[countries])
+assert_type(atlas.add_viewset(CountryViewset(namespace="public")), CountryViewset)
 alternate = CountryViewset(
     urlpatterns=[route("other/", CityViewset(namespace="other"))]
 )
@@ -65,6 +66,7 @@ def invalid_routes() -> None:
     route("cities/", CityViewset)  # type: ignore[type-var]
     Viewset(viewsets=[CityViewset])  # type: ignore[type-var]
     CountryViewset(viewsets=[Viewset()])  # type: ignore[list-item]
+    countries.add_viewset(Viewset())  # type: ignore[arg-type]
     countries.cities_path.viewset.parent = CityViewset()  # type: ignore[assignment]
     Viewset(namespace=42)  # type: ignore[arg-type]
     countries.cities_path.viewset.missing_method()  # type: ignore[attr-defined]
