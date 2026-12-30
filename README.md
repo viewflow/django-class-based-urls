@@ -11,14 +11,9 @@ view settings and access rules. Your application can use the same
 configuration to build the site menu automatically, showing each
 user only the sections they can access.
 
-Consider an atlas with two sections, **Cities** and **Countries**.
+Consider an `atlas` app with two sections, **Cities** and **Countries**.
 Each section has a list page and a detail page. Both pages share
 a queryset and a permission check.
-
-This example adapts the [Atlas demo in Django Material](https://github.com/viewflow/django-material/blob/main/demo/crud/atlas/viewset.py)
-to use Django's generic views. It assumes an `atlas` app where
-`City.country` is a foreign key to `Country`. Both models use the
-standard Django template names for list and detail pages.
 
 ```python
 # myproject/urls.py
