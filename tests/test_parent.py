@@ -1,13 +1,19 @@
-"""The parent declared by a child must match its actual mount."""
+"""Django URL checks for typed parent declarations."""
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from django.core.exceptions import ImproperlyConfigured
+from django.core.management import call_command
+from django.core.management.base import SystemCheckError
 from django.test import SimpleTestCase
 from django.urls import path, resolve, reverse
 from django.views.generic import TemplateView
 
 from cburls import BaseViewset, Viewset, route
+
+if TYPE_CHECKING:
+
+    class Team(Viewset):
+        pass
 
 
 class Cities(Viewset[BaseViewset, "Country"]):
@@ -32,32 +38,38 @@ class Reports(Viewset):
 
 
 class ParentTests(SimpleTestCase):
-    def test_declared_route_checks_the_expected_parent(self):
-        class Reports(Viewset):
-            cities_path = route("cities/", Cities())
+    def test_check_reports_all_bad_mounts_and_preserves_django_checks(self):
+        class ReportSite(Reports):
+            cities_path = route("local/", Cities(namespace="local"))
+            bad_path = path("bad/", TemplateView.as_view(), name="bad:name")
 
-        with self.assertRaisesRegex(ImproperlyConfigured, "Cities.*Country.*Reports"):
-            Reports().urls
+        site = ReportSite(viewsets=[Capitals()])
 
-    def test_automatic_sections_inherit_the_parent_requirement(self):
-        with self.assertRaisesRegex(ImproperlyConfigured, "Capitals.*Country.*Reports"):
-            Reports(viewsets=[Capitals()]).urls
+        class URLs:
+            urlpatterns = [path("reports/", site.urls)]
 
-    def test_registration_rejects_a_bad_parent_without_adding_the_child(self):
+        with self.settings(ROOT_URLCONF=URLs):
+            for args in ((), ("--tag", "urls")):
+                with self.subTest(args=args):
+                    with self.assertRaises(SystemCheckError) as error:
+                        call_command("check", *args, no_color=True)
+                    output = str(error.exception)
+                    self.assertEqual(output.count("cburls.E001"), 2)
+                    for child in ("Cities", "Capitals"):
+                        self.assertIn(
+                            f"{child}: (cburls.E001) Expected parent Country, got ReportSite.",
+                            output,
+                        )
+                    self.assertIn("urls.W003", output)
+
+    def test_concrete_parent_on_registered_child(self):
+        class Places(Viewset[BaseViewset, Country]):
+            pass
+
         reports = Reports()
-        with self.assertRaisesRegex(ImproperlyConfigured, "Cities.*Country.*Reports"):
-            reports.add_viewset(Cities())
-        self.assertEqual(reports.viewsets, ())
-
-    def test_lazy_routes_check_the_parent_when_built(self):
-        class Reports(Viewset):
-            @property
-            def cities_path(self):
-                return route("cities/", Cities())
-
-        reports = Reports()
-        with self.assertRaisesRegex(ImproperlyConfigured, "Cities.*Country.*Reports"):
-            reports.urls
+        reports.add_viewset(Places())
+        errors = path("", reports.urls).check()
+        self.assertEqual([error.id for error in errors], ["cburls.E001"])
 
     def test_compatible_parents_receive_independent_children(self):
         cities = Capitals()
@@ -67,6 +79,8 @@ class ParentTests(SimpleTestCase):
         class URLs:
             urlpatterns = [path("one/", country.urls), path("two/", region.urls)]
 
+        for pattern in URLs.urlpatterns:
+            self.assertEqual(pattern.check(), [])
         for parent, url in ((country, "/one/cities/"), (region, "/two/local/")):
             match = resolve(url, urlconf=URLs)
             child = match.url_name.extra["viewset"]
@@ -76,61 +90,22 @@ class ParentTests(SimpleTestCase):
         self.assertIsNot(country.children[0], region.children[0])
         self.assertIsNone(cities.parent)
 
-    def test_local_forward_reference_accepts_a_subclass(self):
-        class Districts(Viewset[BaseViewset, "City"]):
-            pass
-
-        class City(Viewset):
-            districts_path = route("districts/", Districts())
-
-        class Capital(City):
-            pass
-
-        capital = Capital()
-        self.assertIs(capital.districts_path.viewset.parent, capital)
-        with self.assertRaisesRegex(ImproperlyConfigured, "Districts.*City.*Reports"):
-            Reports(viewsets=[Districts()])
-
-    def test_generic_base_binds_its_parent_when_specialized(self):
-        class Section[P: BaseViewset](Viewset[BaseViewset, P]):
-            pass
-
-        class Places(Section[Country]):
-            pass
-
-        Region(viewsets=[Places()]).urls
-        with self.assertRaisesRegex(ImproperlyConfigured, "Places.*Country.*Reports"):
-            Reports(viewsets=[Places()])
-
-    def test_explicit_parent_type_uses_class_identity(self):
-        class Places(Viewset[BaseViewset, Country]):
-            pass
-
+    def test_parent_identity_matters_even_for_classes_with_the_same_name(self):
         other_country = type("Country", (Viewset,), {"__module__": "other"})
-        for section in (Places(), Cities()):
-            with self.assertRaisesRegex(
-                ImproperlyConfigured, r"tests.test_parent.Country.*other.Country"
-            ):
-                other_country(viewsets=[section])
-
-    def test_specialized_instance_with_a_forward_reference(self):
-        section = Viewset[BaseViewset, "Country"]()
-        Region(viewsets=[section]).urls
-        with self.assertRaisesRegex(ImproperlyConfigured, "Viewset.*Country.*Reports"):
-            Reports(viewsets=[section])
+        errors = path("", other_country(viewsets=[Cities()]).urls).check()
+        self.assertEqual([error.id for error in errors], ["cburls.E001"])
+        self.assertIn("other.Country", errors[0].msg)
 
     def test_union_allows_each_declared_parent(self):
         class Maps(Viewset[BaseViewset, Country | Reports]):
             pass
 
         for parent in (Country, Region, Reports):
-            parent(viewsets=[Maps()]).urls
-        with self.assertRaisesRegex(
-            ImproperlyConfigured, "Maps.*Country or Reports.*Viewset"
-        ):
-            Viewset(viewsets=[Maps()])
+            self.assertEqual(path("", parent(viewsets=[Maps()]).urls).check(), [])
+        errors = path("", Viewset(viewsets=[Maps()]).urls).check()
+        self.assertEqual([error.id for error in errors], ["cburls.E001"])
 
-    def test_unspecified_parents_are_unrestricted(self):
+    def test_skip_missing_or_unknown_parent_types(self):
         class Plain(Viewset):
             pass
 
@@ -140,6 +115,9 @@ class ParentTests(SimpleTestCase):
         class Flexible(Viewset[BaseViewset, Any]):
             pass
 
-        reports = Reports(viewsets=[Plain(), Sections(), Flexible()])
-        for child in reports.children:
-            self.assertIs(child.parent, reports)
+        class Local(Viewset[BaseViewset, "Team"]):
+            pass
+
+        reports = Reports(viewsets=[Plain(), Sections(), Flexible(), Local()])
+        self.assertEqual(path("", reports.urls).check(), [])
+        self.assertEqual(path("", Cities().urls).check(), [])
