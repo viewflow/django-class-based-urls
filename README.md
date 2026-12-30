@@ -6,14 +6,15 @@
 [![AGPLv3 with exception](https://img.shields.io/badge/AGPLv3-with_exception-94f5df?style=flat-square&labelColor=352552)](LICENSE_EXCEPTION)
 
 **Django Class-Based URLs** is a Python library for declarative URL
-configuration. A single class can define related URL patterns,
-view settings and access rules. Your application can use the same
-configuration to build the site menu automatically, showing each
-user only the sections they can access.
+configuration. You can define the routes for your CRUD views in one
+class and reuse it across models.
 
 Consider an `atlas` app with two sections, **Cities** and **Countries**.
-Each section has a list page and a detail page. Both pages share
-a queryset and a permission check.
+The `AtlasSection` class defines the list and detail routes for both.
+Each instance supplies the queryset and permission for one model.
+
+The application builds its menu automatically from the same sections,
+showing only the links each user can access.
 
 ```python
 # atlas/sections.py
