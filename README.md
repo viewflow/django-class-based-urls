@@ -5,34 +5,78 @@
 [![Django 5.2+](https://img.shields.io/badge/Django-5.2%2B-eaddff?style=flat-square&labelColor=352552)](pyproject.toml)
 [![AGPLv3 with exception](https://img.shields.io/badge/AGPLv3-with_exception-94f5df?style=flat-square&labelColor=352552)](LICENSE_EXCEPTION)
 
-**Django Class-Based URLs** lets you reuse a whole group of Django views
-as easily as you reuse a single class-based view.
+**Keep your URLs, view settings and access rules in one place.**
 
-Imagine a newspaper with two editions. Both have a front page and an
-archive. The weekly edition needs its own headline and no crossword.
-With `cburls`, you can express both changes in one subclass.
+Who can open an article by URL? To answer that, you might have to
+trace two routes through `urls.py`, a pair of views and a permission mixin.
+
+With **Django Class-Based URLs**, you can see the whole section in one
+class. In this news app, the list and detail pages share a queryset
+and a single Django permission rule. A `Viewset` collects the attributes ending in
+`_path` and exposes those patterns through `.urls`.
 
 ```python
-class Weekly(Daily):
-    index_path = path("", page, {"title": "Week in review"}, name="index")
-    puzzle_path = None
+from django.contrib.auth.decorators import permission_required
+from django.urls import path
+from django.views.generic import DetailView, ListView
+
+from cburls import Viewset
+from news.models import Article
+
+
+class Articles(Viewset):
+    app_name = "articles"
+    stories = Article.objects.filter(published=True)
+    protect = permission_required("news.view_article", raise_exception=True)
+
+    index_path = path("", protect(ListView.as_view(queryset=stories)), name="index")
+    detail_path = path(
+        "<int:pk>/", protect(DetailView.as_view(queryset=stories)), name="detail"
+    )
+
+
+urlpatterns = [path("articles/", Articles().urls)]
 ```
 
-The archive stays where readers expect it. Add a new section to
-`Daily` and `Weekly` inherits it automatically.
+Both views use Django's built-in classes directly. At `/articles/42/`,
+a user without the permission gets a 403. If article 42 is unpublished,
+a user with permission gets a 404.
+
+Need a second section with just the list? Inherit the list route and
+remove the detail route.
+
+```python
+class Headlines(Articles):
+    app_name = "headlines"
+    detail_path = None
+
+
+urlpatterns.append(path("headlines/", Headlines().urls))
+```
+
+When Python defines `Articles`, each `as_view()` call takes the shared
+queryset and `protect()` wraps the resulting view. To vary the settings
+per instance, build each path in a property that reads from `self`.
 
 ## Try it in a Django project
 
+In an empty directory with a virtual environment active, run
+
 ```sh
 python -m pip install git+https://github.com/viewflow/django-class-based-urls.git
+python -m django startproject myproject .
 ```
 
 Django is the only dependency. There's nothing to add to `INSTALLED_APPS`.
 
-In a fresh project's `urls.py`, group the patterns in a `Viewset`.
-Give each route an attribute ending in `_path`. Use Django's `path()`
-for a view and `route()` for a group. Setting an inherited path to
-`None` removes it from the subclass.
+A newspaper has two editions that share an archive. The weekly edition
+overrides the front page. It drops the crossword by setting
+`puzzle_path` to `None`.
+
+- Inside a viewset, use `path()` for one view and `route()` for a group.
+- In `urlpatterns`, pass the outer viewset's `.urls` to Django's `path()`.
+
+Replace the contents of `myproject/urls.py` with this example.
 
 ```python
 from django.http import HttpResponse
@@ -65,24 +109,27 @@ paper = Paper()
 urlpatterns = [path("<slug:city>/", paper.urls)]
 ```
 
-Run `python manage.py runserver` and try these paths.
+Run `python manage.py runserver` and try these paths. The example
+views make no database queries, so you can try them before running
+migrations.
 
 | Path | Response |
 | --- | --- |
 | `/london/daily/` | London · Front page |
 | `/london/weekly/` | London · Week in review |
+| `/london/daily/archive/` | London · Archive |
 | `/london/weekly/archive/` | London · Archive |
 | `/london/daily/puzzle/` | London · Crossword |
 | `/london/weekly/puzzle/` | 404 Not Found |
 
 ## Reverse a nested URL
 
-The weekly edition gets its namespace from `app_name`. Even in a
-background job you can build a link with just the route name and the
-city. The mounted viewset knows the rest.
+Even in a background job, you can build a link with just the route
+name and the city. The mounted viewset supplies the namespace from
+`app_name`.
 
-Open `python manage.py shell` in another terminal. In the import below,
-replace `myproject` with the Python package that contains `urls.py`.
+Stop the server with Ctrl+C. In the same terminal, run
+`python manage.py shell` and try this lookup.
 
 ```python
 from django.urls import reverse
@@ -94,72 +141,21 @@ assert url == reverse("weekly:archive", kwargs={"city": "london"})
 print(url)  # /london/weekly/archive/
 ```
 
-## Share settings across class-based views
-
-Suppose your `news` app already has Django list and detail templates.
-The example uses a `published` flag and a `section` field on `Article`.
-Adapt the filters to your model.
-
-In `urls.py`, define `Articles` above `Paper` to give both views the
-same queryset.
-
-```python
-from django.views.generic import DetailView, ListView
-from news.models import Article
-
-
-class Articles(Viewset):
-    queryset = Article.objects.filter(published=True)
-
-    @property
-    def index_path(self):
-        view = ListView.as_view(queryset=self.queryset)
-        return path("", view, name="index")
-
-    @property
-    def detail_path(self):
-        view = DetailView.as_view(queryset=self.queryset)
-        return path("<int:pk>/", view, name="detail")
-```
-
-The properties read the queryset from the instance. For a sports
-section, add this route inside `Paper`. Here the city is part of
-the URL only. All cities share the same sports coverage.
-
-```python
-    sports_path = route(
-        "sports/",
-        Articles(
-            app_name="sports",
-            queryset=Articles.queryset.filter(section="sports"),
-        ),
-    )
-```
-
-If article 42 is a published sports story, it appears in
-`/london/sports/` and opens at `/london/sports/42/`. Unpublish it or
-move it to another section and it disappears from the list. The same
-direct link now returns 404.
-
 ## The missing piece
 
-Django's admin already groups a model's pages around shared settings.
-Register a [`ModelAdmin`](https://docs.djangoproject.com/en/stable/ref/contrib/admin/#django.contrib.admin.ModelAdmin.get_urls)
-and Django supplies the URLs for listing, adding and editing records.
-The routes are implicit in that registration. In the words of
-[The Zen of Python](https://peps.python.org/pep-0020/), “Explicit is better
-than implicit.”
+In 2016 I was building a [demo for Django Material](https://github.com/viewflow/django-material/commit/065989ff33a3c450785e43cfea2b838d87b6555e).
+I had a city list and two forms, one to add a city and one to edit it.
+When it came time to add countries, I missed the convenience of
+Django's `ModelAdmin`. One class held the settings for a whole set
+of pages.
 
-What if you could keep the shared settings and declare the routes
-yourself, anywhere in a Django project? That's the idea behind `cburls`.
-
-In June 2016, [Django Material](https://github.com/viewflow/django-material/commit/065989ff33a3c450785e43cfea2b838d87b6555e)
-gained its first `ModelViewSet` for a demo about cities and countries.
-In October 2017, Django Material added [a general-purpose Viewset](https://github.com/viewflow/django-material/commit/72ba6f10ddf164f912e753f61f729fb259426c90)
-and [nested routes](https://github.com/viewflow/django-material/commit/0b1d36f38dc2819b49e3101b3e56ed7052141bf0).
-[Viewflow](https://github.com/viewflow/viewflow/commit/b39e12f38e1e439d0800eabf0ba2e464f4ea1ed8)
-published the source for its base viewsets in 2020. Today you can use
-the routing code on its own, with plain Django.
+I wanted to put the URL patterns alongside those settings. That's how
+Django Material got its first `ModelViewSet`.
+[Nested routes](https://github.com/viewflow/django-material/commit/0b1d36f38dc2819b49e3101b3e56ed7052141bf0)
+came later, and the idea found its way into
+[Viewflow](https://github.com/viewflow/viewflow/commit/b39e12f38e1e439d0800eabf0ba2e464f4ea1ed8).
+I've now extracted `cburls` from Django Material so you can use it in
+any Django project.
 
 ## License
 

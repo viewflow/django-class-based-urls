@@ -86,15 +86,13 @@ def route(prefix, viewset: "BaseViewset") -> Route:
 
 
 class BaseViewset:
-    """
-    Base class for defining a class-based Django routing configuration.
+    """Provide namespaced URL reversal for a tree of viewsets.
 
-    Attributes:
-        app_name (Optional[str]): The name of the application associated with this viewset.
-        namespace (Optional[str]): The namespace for the URLs of this viewset.
-        parent_namespace (Optional[str]): Explicit namespace for an enclosing
-            Django include(). Inferred when the viewset has one mount.
-        extra_kwargs: Parameter names in the route prefix, in path order.
+    ``app_name`` identifies the application. Set ``namespace`` to distinguish
+    instances of the same application. For an enclosing Django ``include()``,
+    ``parent_namespace`` is inferred when the instance has a single mount.
+
+    ``extra_kwargs`` lists the parameters of the route prefix in path order.
     """
 
     app_name: str | None = None
@@ -349,6 +347,7 @@ class Viewset(BaseViewset, metaclass=ViewsetMeta):
         return {"viewset": self}
 
     def filter_kwargs(self, view_class, **kwargs):
+        """Keep declared view options, omitting values set to DEFAULT."""
         return {
             name: value
             for name, value in kwargs.items()
