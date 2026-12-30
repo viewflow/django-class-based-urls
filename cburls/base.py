@@ -14,6 +14,7 @@ import warnings
 from collections import OrderedDict, defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import InitVar
+from difflib import get_close_matches
 from functools import lru_cache
 from typing import (
     Any,
@@ -548,14 +549,46 @@ class Viewset(BaseViewset[_Parent], Generic[_Child, _Parent], metaclass=ViewsetM
     def _get_resolver_extra(self) -> dict[str, object]:
         return {"viewset": self}
 
-    def filter_kwargs[T](self, view_class: type, **kwargs: T | Default) -> dict[str, T]:
-        """Keep declared view options, omitting values set to DEFAULT."""
-        return {
-            name: value
-            for name, value in kwargs.items()
-            if hasattr(view_class, name)
-            if value is not DEFAULT
-        }
+    def filter_kwargs[T](
+        self,
+        view_class: type,
+        /,
+        *defaults: Mapping[str, T | Default],
+        **kwargs: T | Default,
+    ) -> dict[str, T]:
+        """Prepare options for ``view_class.as_view()``.
+
+        Positional mappings supply shared defaults from left to right. Keep
+        only those the selected view accepts. Keyword arguments override them
+        and raise TypeError for unsupported names. DEFAULT removes a value,
+        including an inherited default. None passes through unchanged::
+
+            options = self.filter_kwargs(
+                TemplateView, defaults, template_name="cities.html"
+            )
+            return TemplateView.as_view(**options)
+        """
+        options = {key: value for group in defaults for key, value in group.items()}
+        options.update(kwargs)
+        http_methods = getattr(view_class, "http_method_names", ())
+        result: dict[str, T] = {}
+        for key, value in options.items():
+            if value is DEFAULT:
+                continue
+            if key not in http_methods and hasattr(view_class, key):
+                result[key] = value
+            elif key in kwargs:
+                message = (
+                    f"{view_class.__qualname__}.as_view() does not accept "
+                    f"{key!r} from {type(self).__name__}."
+                )
+                candidates = (
+                    name for name in dir(view_class) if name not in http_methods
+                )
+                if matches := get_close_matches(key, candidates, n=1, cutoff=0.75):
+                    message += f" Did you mean {matches[0]!r}?"
+                raise TypeError(message)
+        return result
 
     def _build_urls(self) -> list[_URL]:
         if self._urls_cache is None:
