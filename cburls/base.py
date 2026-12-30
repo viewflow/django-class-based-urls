@@ -7,12 +7,13 @@
 from __future__ import annotations
 
 import copy
+import sys
 import types
 import warnings
 from collections import OrderedDict, defaultdict
 from collections.abc import Mapping, Sequence
 from functools import lru_cache
-from typing import Any, ClassVar, Generic, NamedTuple, TypeVar
+from typing import Any, ClassVar, Generic, NamedTuple, overload
 
 from django.urls import (
     ResolverMatch,
@@ -30,10 +31,16 @@ from django.views.generic import RedirectView
 
 from .utils import (
     DEFAULT,
+    Default,
     camel_case_to_underscore,
     list_path_components,
     strip_suffixes,
 )
+
+if sys.version_info >= (3, 13):
+    from typing import TypeVar
+else:
+    from typing_extensions import TypeVar
 
 type _URL = URLPattern | URLResolver
 type _URLConf = tuple[Sequence[_URL], str | None, str | None]
@@ -82,7 +89,10 @@ def _mount_namespaces(resolver: URLResolver) -> dict[int, str]:
     return {key: names.pop() for key, names in mounts.items() if len(names) == 1}
 
 
-class BaseViewset:
+_Parent = TypeVar("_Parent", bound="BaseViewset[Any]", default="BaseViewset[Any]")
+
+
+class BaseViewset(Generic[_Parent]):
     """Provide namespaced URL reversal for a tree of viewsets.
 
     ``app_name`` identifies the application. Set ``namespace`` to distinguish
@@ -99,10 +109,10 @@ class BaseViewset:
 
     def __init__(self) -> None:
         super().__init__()
-        self._parent: BaseViewset | None = None
+        self._parent: _Parent | None = None
 
     @property
-    def parent(self) -> BaseViewset | None:
+    def parent(self) -> _Parent | None:
         """
         Get the parent viewset.
 
@@ -112,7 +122,7 @@ class BaseViewset:
         return self._parent
 
     @parent.setter
-    def parent(self, value: BaseViewset) -> None:
+    def parent(self, value: _Parent) -> None:
         """
         Set the parent viewset. This can only be set once.
 
@@ -158,6 +168,24 @@ class BaseViewset:
             return self.parent.get_route_kwargs(match, **kwargs)
         return kwargs
 
+    @overload
+    def reverse(
+        self,
+        viewname: str,
+        args: Sequence[object] | None = None,
+        kwargs: None = None,
+        current_app: str | None = None,
+    ) -> str: ...
+
+    @overload
+    def reverse(
+        self,
+        viewname: str,
+        args: None = None,
+        kwargs: Mapping[str, object] | None = None,
+        current_app: str | None = None,
+    ) -> str: ...
+
     def reverse(
         self,
         viewname: str,
@@ -176,7 +204,7 @@ class BaseViewset:
         fill in the parent parameters from the current URL.
         """
         names = [viewname]
-        current: BaseViewset | None = self
+        current: BaseViewset[Any] | None = self
         while current is not None:
             namespace = current.namespace or current.app_name
             if current.parent is None and current.parent_namespace is None:
@@ -197,7 +225,7 @@ class BaseViewset:
         return True
 
 
-_V_co = TypeVar("_V_co", bound=BaseViewset, covariant=True)
+_V_co = TypeVar("_V_co", bound=BaseViewset[Any], covariant=True)
 
 
 # mypy doesn't infer covariance for a generic named tuple.
@@ -206,7 +234,7 @@ class Route(NamedTuple, Generic[_V_co]):  # noqa: UP046
     viewset: _V_co
 
 
-def route[V: BaseViewset](prefix: str, viewset: V) -> Route[V]:
+def route[V: BaseViewset[Any]](prefix: str, viewset: V) -> Route[V]:
     """Mount a child viewset, e.g. cities_path = route("cities/", CityViewset())."""
     if not isinstance(viewset, BaseViewset):
         raise ValueError(
@@ -215,7 +243,7 @@ def route[V: BaseViewset](prefix: str, viewset: V) -> Route[V]:
     return Route(prefix, viewset)
 
 
-type _Entry = _URL | Route[BaseViewset]
+type _Entry = _URL | Route[BaseViewset[Any]]
 
 
 class ViewsetMeta(type):
@@ -262,14 +290,20 @@ class ViewsetMeta(type):
         return new_class
 
 
-class Viewset(BaseViewset, metaclass=ViewsetMeta):
+_Child = TypeVar("_Child", bound=BaseViewset[Any], default=BaseViewset[Any])
+
+
+class Viewset(BaseViewset[_Parent], Generic[_Child, _Parent], metaclass=ViewsetMeta):
     """Group Django URL patterns and child viewsets in attributes ending in _path.
 
     Declare a view with path() and a child viewset with route(). Each mount
     gets its own children, so reverse URLs on the instance under that mount.
+
+    The first type parameter describes entries in ``viewsets``. The second
+    describes the parent, e.g. ``Viewset[CityViewset, Atlas]``. Both are optional.
     """
 
-    viewsets: list[BaseViewset] | None = None
+    viewsets: list[_Child]
     urlpatterns: Sequence[_Entry] | None = None
     declared_patterns: ClassVar[OrderedDict[str, object]]
     own_declared_patterns: ClassVar[OrderedDict[str, object]]
@@ -277,11 +311,11 @@ class Viewset(BaseViewset, metaclass=ViewsetMeta):
     def __init__(
         self,
         *,
-        app_name: str | None = DEFAULT,
-        namespace: str | None = DEFAULT,
-        parent_namespace: str | None = DEFAULT,
-        viewsets: Sequence[BaseViewset] | None = DEFAULT,
-        urlpatterns: Sequence[_Entry] | None = DEFAULT,
+        app_name: str | None | Default = DEFAULT,
+        namespace: str | None | Default = DEFAULT,
+        parent_namespace: str | None | Default = DEFAULT,
+        viewsets: Sequence[_Child] | None | Default = DEFAULT,
+        urlpatterns: Sequence[_Entry] | None | Default = DEFAULT,
         **initkwargs: object,
     ) -> None:
         super().__init__()
@@ -294,8 +328,6 @@ class Viewset(BaseViewset, metaclass=ViewsetMeta):
             self.namespace = namespace
         if parent_namespace is not DEFAULT:
             self.parent_namespace = parent_namespace
-        if viewsets is not DEFAULT:
-            self.viewsets = list(viewsets) if viewsets is not None else None
         if urlpatterns is not DEFAULT:
             self.urlpatterns = urlpatterns
 
@@ -314,12 +346,14 @@ class Viewset(BaseViewset, metaclass=ViewsetMeta):
                 )
             setattr(self, key, value)
 
-        self._clone_children()
+        self._clone_children(viewsets)
 
-    def _clone_children(self) -> None:
+    def _clone_children(
+        self, viewsets: Sequence[_Child] | None | Default = DEFAULT
+    ) -> None:
         # A mount owns the entire route tree. Sharing a grandchild would
         # make its reverse() follow the last site that registered it.
-        def clone(viewset: BaseViewset) -> BaseViewset:
+        def clone[V: BaseViewset[Any]](viewset: V) -> V:
             child = copy.copy(viewset)
             if isinstance(child, Viewset):
                 child._parent = None
@@ -327,11 +361,11 @@ class Viewset(BaseViewset, metaclass=ViewsetMeta):
                 child._clone_children()
             return child
 
-        self._children: list[BaseViewset] = []
-        # clone additional routes
-        if self.viewsets:
-            self.viewsets = [clone(viewset) for viewset in self.viewsets]
-            self._children += self.viewsets
+        children: Sequence[_Child] | None = (
+            getattr(self, "viewsets", None) if viewsets is DEFAULT else viewsets
+        )
+        self.viewsets = [clone(viewset) for viewset in children or ()]
+        self._children: list[BaseViewset[Any]] = list(self.viewsets)
 
         # clone route instances
         for attr_name in self.declared_patterns:
@@ -371,7 +405,7 @@ class Viewset(BaseViewset, metaclass=ViewsetMeta):
             urlpatterns.append(self._create_url_pattern(attr_value))
 
         # additional routes
-        for viewset in self.viewsets or []:
+        for viewset in self.viewsets:
             if viewset.app_name is None:
                 viewset.app_name = camel_case_to_underscore(
                     strip_suffixes(
@@ -389,7 +423,7 @@ class Viewset(BaseViewset, metaclass=ViewsetMeta):
     def _get_resolver_extra(self) -> dict[str, object]:
         return {"viewset": self}
 
-    def filter_kwargs[T](self, view_class: type, **kwargs: T) -> dict[str, T]:
+    def filter_kwargs[T](self, view_class: type, **kwargs: T | Default) -> dict[str, T]:
         """Keep declared view options, omitting values set to DEFAULT."""
         return {
             name: value

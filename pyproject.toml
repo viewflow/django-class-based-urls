@@ -8,7 +8,10 @@ version = "26.53.0"
 description = "Organize Django URL patterns with classes, inheritance and composition."
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = ["Django>=5.2"]
+dependencies = [
+    "Django>=5.2",
+    "typing-extensions>=4.12.2; python_version < '3.13'",
+]
 license = "AGPL-3.0-or-later"
 license-files = ["LICENSE", "LICENSE_EXCEPTION", "COMM-LICENSE"]
 authors = [{ name = "Mikhail Podgurskiy", email = "mikhail@viewflow.io" }]

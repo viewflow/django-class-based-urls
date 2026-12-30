@@ -1,11 +1,14 @@
 """URL generation and resolution with Django alone."""
 
+from copy import deepcopy
+
 from django.http import HttpResponse
 from django.test import SimpleTestCase, override_settings
 from django.urls import path, resolve, reverse
 from django.views.generic import TemplateView
 
-from cburls import DEFAULT, IndexViewMixin, Viewset, route
+from cburls import DEFAULT, BaseViewset, IndexViewMixin, Viewset, route
+from cburls.utils import MARKER, first_not_default
 
 
 def page(request, **kwargs):
@@ -89,6 +92,41 @@ class RoutingTests(SimpleTestCase):
             TemplateView, template_name=DEFAULT, extra_context=None, ignored=True
         )
         self.assertEqual(options, {"extra_context": None})
+
+    def test_default_is_distinct_from_other_markers_and_none(self):
+        self.assertIs(deepcopy(DEFAULT), DEFAULT)
+        self.assertEqual(repr(DEFAULT), "DEFAULT")
+        self.assertEqual(list(DEFAULT), [])
+        self.assertIs(first_not_default(DEFAULT, None), None)
+        self.assertIs(first_not_default(DEFAULT, DEFAULT), DEFAULT)
+        auto = MARKER("AUTO")
+        self.assertIs(first_not_default(DEFAULT, auto, None), auto)
+
+    def test_typed_children_follow_their_own_mount(self):
+        class City(Viewset[BaseViewset, "Country"]):
+            app_name = "city"
+            index_path = path("", page, name="index")
+
+        class Country(Viewset[City]):
+            viewsets = [City()]
+
+        country = Country()
+        first = Viewset(viewsets=[country])
+        second = Viewset(viewsets=[country])
+        first.urls
+        second.urls
+        for atlas in (first, second):
+            mounted = atlas.viewsets[0]
+            self.assertIs(mounted.parent, atlas)
+            self.assertIs(mounted.viewsets[0].parent, mounted)
+        self.assertIsNone(country.viewsets[0].parent)
+
+    def test_empty_child_lists_are_independent(self):
+        first = Viewset()
+        second = Viewset(viewsets=None)
+        first.viewsets.append(Team())
+        self.assertEqual(second.viewsets, [])
+        self.assertEqual(Viewset().viewsets, [])
 
     def test_automatic_app_name(self):
         class MonthlyReportViewset(Viewset):

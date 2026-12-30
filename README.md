@@ -172,7 +172,8 @@ def navigation(request):
 python -m pip install django-class-based-urls
 ```
 
-Django is the only dependency. There's nothing to add to `INSTALLED_APPS`.
+On Python 3.12, pip also installs `typing-extensions`.
+There's nothing to add to `INSTALLED_APPS`.
 
 ## Origins in Django Material
 

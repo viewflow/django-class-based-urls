@@ -7,7 +7,8 @@
 
 import re
 from collections.abc import Iterable, Iterator
-from typing import Any, overload
+from enum import Enum
+from typing import Final, overload
 
 
 class MARKER:
@@ -23,11 +24,23 @@ class MARKER:
         return self.marker
 
 
-DEFAULT: Any = MARKER("DEFAULT")
+class Default(MARKER, Enum):
+    """Singleton for an omitted option, distinct from an explicit None."""
+
+    DEFAULT = "DEFAULT"
+    __str__ = MARKER.__repr__
+    __repr__ = MARKER.__repr__
+
+
+DEFAULT: Final = Default.DEFAULT
 
 
 @overload
 def first_not_default() -> None: ...
+
+
+@overload
+def first_not_default[T](first: T | Default, second: T, /) -> T: ...
 
 
 @overload
