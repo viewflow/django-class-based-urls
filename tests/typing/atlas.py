@@ -6,6 +6,7 @@ from django.urls import ResolverMatch, URLPattern, URLResolver, path
 from django.views.generic import TemplateView
 
 from cburls import DEFAULT, BaseViewset, IndexViewMixin, Viewset, route
+from cburls.base import Route
 from cburls.utils import first_not_default
 
 
@@ -46,6 +47,21 @@ class CountryList(CountryViewset, exclude_paths=["cities_path"]):
     pass
 
 
+class Audit(Viewset[BaseViewset, "Reports"]):
+    pass
+
+
+# Heterogeneous sections can share a parent constraint.
+class Reports(Viewset[BaseViewset["Reports"]]):
+    audit_path: Route[BaseViewset["Reports"]] = route("audit/", Audit())
+
+
+reports = Reports(viewsets=[Audit()])
+assert_type(reports.add_viewset(Audit()).parent, Reports | None)
+assert_type(reports.audit_path.viewset.parent, Reports | None)
+assert_type(
+    CountryList(viewsets=[CityList()]).viewsets[0].parent, CountryViewset | None
+)
 assert_type(CityList(namespace="list").template_name, str)
 assert_type(CityViewset().export_path, URLPattern)
 assert_type(CityDirectory().detail_path, URLPattern)
@@ -83,6 +99,9 @@ def city_url(match: ResolverMatch, pk: int) -> str:
 
 
 def invalid_routes() -> None:
+    Reports(audit_path=route("cities/", CityViewset()))  # type: ignore[arg-type]
+    Reports(viewsets=[CityViewset()])  # type: ignore[list-item]
+    reports.add_viewset(CityViewset())  # type: ignore[arg-type]
     route("cities/", CityViewset)  # type: ignore[type-var]
     Viewset(viewsets=[CityViewset])  # type: ignore[type-var]
     CountryViewset(viewsets=[Viewset()])  # type: ignore[list-item]

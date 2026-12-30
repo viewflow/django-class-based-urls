@@ -19,15 +19,18 @@ from functools import lru_cache
 from typing import (
     Any,
     ClassVar,
+    ForwardRef,
     Generic,
     NamedTuple,
     TypedDict,
     Unpack,
     dataclass_transform,
+    get_args,
     get_origin,
     overload,
 )
 
+from django.core import checks
 from django.urls import (
     ResolverMatch,
     URLPattern,
@@ -69,12 +72,50 @@ class _UrlName(str):
         self.extra: dict[str, object] = {}
 
 
+def _parent_types(child: type) -> tuple[type, ...]:
+    """Check concrete classes and module-level forward references only."""
+    for cls in child.__mro__:
+        for base in types.get_original_bases(cls):
+            if get_origin(base) is not Viewset:
+                continue
+            _, parent = get_args(base)
+            if isinstance(parent, ForwardRef):
+                module = sys.modules.get(cls.__module__)
+                parent = inspect.getattr_static(module, parent.__forward_arg__, None)
+            options: tuple[Any, ...] = (
+                get_args(parent) if isinstance(parent, types.UnionType) else (parent,)
+            )
+            if all(isinstance(t, type) and issubclass(t, BaseViewset) for t in options):
+                return options
+    return ()
+
+
 class _URLResolver(URLResolver):
     def __init__(
         self, pattern: RoutePattern, urls: Sequence[_URL], *, extra: dict[str, object]
     ) -> None:
         self.extra = extra
         super().__init__(pattern, urls)
+
+    def check(self) -> list[checks.CheckMessage]:
+        messages = super().check()
+        child = self.extra.get("viewset")
+        if isinstance(child, Viewset) and child.parent is not None:
+            expected = _parent_types(type(child))
+            if expected and not isinstance(child.parent, expected):
+                names = " or ".join(t.__name__ for t in expected)
+                actual = type(child.parent)
+                name = actual.__name__
+                if name == names:
+                    name = f"{actual.__module__}.{name}"
+                messages.append(
+                    checks.Error(
+                        f"Expected parent {names}, got {name}.",
+                        obj=type(child).__name__,
+                        id="cburls.E001",
+                    )
+                )
+        return messages
 
     def resolve(self, path: str | Promise) -> ResolverMatch:
         result = super().resolve(str(path))
@@ -398,6 +439,7 @@ class Viewset(BaseViewset[_Parent], Generic[_Child, _Parent], metaclass=ViewsetM
 
     The first type parameter describes entries in ``viewsets``. The second
     describes the parent, e.g. ``Viewset[CityViewset, Atlas]``. Both are optional.
+    Django's URL checks report a mismatched parent when its class is available.
     """
 
     app_name: str | None = None
