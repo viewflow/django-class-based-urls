@@ -113,31 +113,18 @@ Django's `permission_required` decorator also checks direct requests.
 Without `atlas.view_country`, both `/atlas/countries/` and
 `/atlas/countries/42/` return a 403.
 
-## Try nested routes in a new project
+## Nested routes
 
-This standalone example uses two editions of a newspaper to illustrate
-nesting and inheritance. It runs without models or templates.
+Use `route()` to mount a child viewset under an explicit URL prefix.
+For example, a newspaper offers daily and weekly editions for each city.
+Django passes the `city` captured by the parent route to each view.
 
-In an empty directory with a virtual environment active, run
-
-```sh
-python -m pip install git+https://github.com/viewflow/django-class-based-urls.git
-python -m django startproject myproject .
-```
-
-Django is the only dependency. There's nothing to add to `INSTALLED_APPS`.
-
-The daily and weekly editions share an archive. The weekly edition
+The weekly edition inherits the daily edition's archive route,
 overrides the front page and drops the crossword by setting
 `puzzle_path` to `None`.
 
-The atlas uses `viewsets` to derive each section's URL prefix from
-`app_name`. Here, `route()` sets the prefix explicitly for a group of
-views. The child's `app_name` still supplies its namespace.
-
-Replace the contents of `myproject/urls.py` with this example.
-
 ```python
+# myproject/urls.py
 from django.http import HttpResponse
 from django.urls import path
 
@@ -168,10 +155,6 @@ paper = Paper()
 urlpatterns = [path("<slug:city>/", paper.urls)]
 ```
 
-Run `python manage.py runserver` and try these paths. The example
-views make no database queries, so you can try them before running
-migrations.
-
 | Path | Response |
 | --- | --- |
 | `/london/daily/` | London · Front page |
@@ -196,6 +179,14 @@ url = weekly.reverse("archive", kwargs={"city": "london"})
 assert url == reverse("weekly:archive", kwargs={"city": "london"})
 print(url)  # /london/weekly/archive/
 ```
+
+## Installation
+
+```sh
+python -m pip install git+https://github.com/viewflow/django-class-based-urls.git
+```
+
+Django is the only dependency. There's nothing to add to `INSTALLED_APPS`.
 
 ## Origins in Django Material
 
