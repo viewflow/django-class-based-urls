@@ -25,7 +25,7 @@ from atlas.models import City, Country
 from cburls import Viewset
 
 
-class ModelPages(Viewset):
+class AtlasSection(Viewset):
     title = None
     queryset = None
     permission = None
@@ -47,13 +47,13 @@ class ModelPages(Viewset):
         return self.reverse("index")
 
 
-cities = ModelPages(
+cities = AtlasSection(
     app_name="cities",
     title="Cities",
     queryset=City.objects.select_related("country"),
     permission="atlas.view_city",
 )
-countries = ModelPages(
+countries = AtlasSection(
     app_name="countries",
     title="Countries",
     queryset=Country.objects.all(),
@@ -75,7 +75,7 @@ urlpatterns = [path("atlas/", atlas.urls)]
 Django's `path()` mounts the atlas at `/atlas/`. For sections registered
 through `viewsets`, `app_name` supplies the URL prefix and default namespace.
 
-When you first access `atlas.urls`, each `ModelPages` instance builds
+When you first access `atlas.urls`, each `AtlasSection` instance builds
 and caches its URL patterns from the attributes ending in `_path`.
 Using `@property` defers the call to `as_view()` until the instance has
 its queryset and permission. A direct call in the class body would run
