@@ -7,7 +7,15 @@ from django.test import SimpleTestCase, override_settings
 from django.urls import path, resolve, reverse
 from django.views.generic import TemplateView
 
-from cburls import DEFAULT, BaseViewset, IndexViewMixin, Viewset, route
+from cburls import (
+    DEFAULT,
+    BaseViewset,
+    IndexViewMixin,
+    Viewset,
+    get_resolver_extra,
+    get_viewset,
+    route,
+)
 from cburls.utils import MARKER, first_not_default
 
 
@@ -48,7 +56,9 @@ class RoutingTests(SimpleTestCase):
         issues = team.issues_path.viewset
         match = resolve(self.url)
         self.assertEqual(match.url_name, "detail")
-        self.assertEqual(match.url_name.extra, {"viewset": issues, "team": team})
+        self.assertIs(type(match.url_name), str)
+        self.assertEqual(get_resolver_extra(match), {"viewset": issues, "team": team})
+        self.assertIs(get_viewset(match), issues)
         self.assertEqual(match.view_name, "portal:team:tickets:detail")
         self.assertEqual(reverse(match.view_name, kwargs=match.kwargs), self.url)
 

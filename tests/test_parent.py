@@ -8,7 +8,7 @@ from django.test import SimpleTestCase
 from django.urls import path, resolve, reverse
 from django.views.generic import TemplateView
 
-from cburls import BaseViewset, Viewset, route
+from cburls import BaseViewset, Viewset, get_viewset, route
 
 if TYPE_CHECKING:
 
@@ -83,7 +83,7 @@ class ParentTests(SimpleTestCase):
             self.assertEqual(pattern.check(), [])
         for parent, url in ((country, "/one/cities/"), (region, "/two/local/")):
             match = resolve(url, urlconf=URLs)
-            child = match.url_name.extra["viewset"]
+            child = get_viewset(match)
             self.assertIs(child, parent.children[0])
             self.assertIs(child.parent, parent)
             self.assertEqual(reverse(match.view_name, urlconf=URLs), url)
