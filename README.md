@@ -7,25 +7,33 @@
 
 **Django Class-Based URLs** is a Python library for declarative URL
 configuration. A single class can define related URL patterns,
-view settings and access rules.
+view settings and access rules. Your application can use the same
+configuration to build the site menu automatically, showing each
+user only the sections they can access.
 
-Consider a news application with separate sections for published articles
-and drafts. Both use the same URL structure for list and detail pages,
-but each section has its own queryset and permission.
+Consider an atlas with two sections, **Cities** and **Countries**.
+Each section has a list page and a detail page. Both pages share
+a queryset and a permission check.
+
+This example adapts the [Atlas demo in Django Material](https://github.com/viewflow/django-material/blob/main/demo/crud/atlas/viewset.py)
+to use Django's generic views. It assumes an `atlas` app where
+`City.country` is a foreign key to `Country`. Both models use the
+standard Django template names for list and detail pages.
 
 ```python
+# myproject/urls.py
 from django.contrib.auth.decorators import permission_required
 from django.urls import path
 from django.views.generic import DetailView, ListView
 
+from atlas.models import City, Country
 from cburls import Viewset
-from news.models import Article
 
 
-class Articles(Viewset):
-    app_name = "articles"
-    queryset = Article.objects.filter(published=True)
-    permission = "news.view_article"
+class ModelPages(Viewset):
+    title = None
+    queryset = None
+    permission = None
 
     def protected_view(self, view_class):
         protect = permission_required(self.permission, raise_exception=True)
@@ -40,34 +48,80 @@ class Articles(Viewset):
         return path("<int:pk>/", self.protected_view(DetailView), name="detail")
 
 
-published = Articles()
-drafts = Articles(
-    app_name="drafts",
-    queryset=Article.objects.filter(published=False),
-    permission="news.change_article",
+cities = ModelPages(
+    app_name="cities",
+    title="Cities",
+    queryset=City.objects.select_related("country"),
+    permission="atlas.view_city",
+)
+countries = ModelPages(
+    app_name="countries",
+    title="Countries",
+    queryset=Country.objects.all(),
+    permission="atlas.view_country",
 )
 
-urlpatterns = [
-    path("articles/", published.urls),
-    path("drafts/", drafts.urls),
-]
+atlas = Viewset(viewsets=[cities, countries])
+urlpatterns = [path("atlas/", atlas.urls)]
 ```
 
-With `@property`, each `Articles` instance builds its list and detail
-views using its own queryset and permission. If you called `path()`
-directly in the class body, Python would bind the views at class
-definition time. Both sections would then share the same settings.
+Passing `viewsets=[cities, countries]` to the parent registers both
+sections. Each child's `app_name` supplies its URL prefix and namespace,
+so the lists are at `/atlas/cities/` and `/atlas/countries/`.
 
-When you first access an instance's `.urls`, `Viewset` reads the
-attributes ending in `_path` and caches the resulting URL patterns
-for that instance. Django checks the permission on every request.
+When you first access `atlas.urls`, each `ModelPages` instance builds
+and caches its URL patterns from the attributes ending in `_path`.
+Using `@property` defers the call to `as_view()` until the instance has
+its queryset and permission. A direct call in the class body would run
+before either instance exists.
 
-Suppose article 42 is a draft. At `/drafts/42/`, a user with only
-`news.view_article` gets a 403, while an editor with both permissions
-sees the draft. Even the editor gets a 404 at `/articles/42/` because
-the published queryset excludes drafts.
+## Build the site menu
 
-## Try it in a Django project
+A Django context processor can build the menu from `atlas.viewsets`,
+keeping the sections in order and checking permissions for each user.
+Each section supplies its own namespace. For **Cities**,
+`section.reverse("index")` is equivalent to Django's `reverse("cities:index")`.
+
+```python
+# myproject/context_processors.py
+from .urls import atlas
+
+
+def navigation(request):
+    return {
+        "atlas_menu": [
+            (section.title, section.reverse("index"))
+            for section in atlas.viewsets
+            if request.user.has_perm(section.permission)
+        ]
+    }
+```
+
+In the Django template engine settings, append
+`"myproject.context_processors.navigation"` to `OPTIONS["context_processors"]`.
+Render the menu in the base template.
+
+```html
+{% if atlas_menu %}
+<nav>
+  {% for title, url in atlas_menu %}
+    <a href="{{ url }}">{{ title }}</a>
+  {% endfor %}
+</nav>
+{% endif %}
+```
+
+A user with only `atlas.view_city` sees **Cities**. A user who also has
+`atlas.view_country` sees both links.
+
+Django's `permission_required` decorator also checks direct requests.
+Without `atlas.view_country`, both `/atlas/countries/` and
+`/atlas/countries/42/` return a 403.
+
+## Try nested routes in a new project
+
+This standalone example uses two editions of a newspaper to illustrate
+nesting and inheritance. It runs without models or templates.
 
 In an empty directory with a virtual environment active, run
 
@@ -78,12 +132,13 @@ python -m django startproject myproject .
 
 Django is the only dependency. There's nothing to add to `INSTALLED_APPS`.
 
-A newspaper has two editions that share an archive. The weekly edition
-overrides the front page. It drops the crossword by setting
+The daily and weekly editions share an archive. The weekly edition
+overrides the front page and drops the crossword by setting
 `puzzle_path` to `None`.
 
-- Inside a viewset, use `path()` for one view and `route()` for a group.
-- In `urlpatterns`, pass the outer viewset's `.urls` to Django's `path()`.
+The atlas uses `viewsets` to derive each section's URL prefix from
+`app_name`. Here, `route()` sets the prefix explicitly for a group of
+views. The child's `app_name` still supplies its namespace.
 
 Replace the contents of `myproject/urls.py` with this example.
 
