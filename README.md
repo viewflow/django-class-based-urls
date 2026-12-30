@@ -5,15 +5,14 @@
 [![Django 5.2+](https://img.shields.io/badge/Django-5.2%2B-eaddff?style=flat-square&labelColor=352552)](pyproject.toml)
 [![AGPLv3 with exception](https://img.shields.io/badge/AGPLv3-with_exception-94f5df?style=flat-square&labelColor=352552)](LICENSE_EXCEPTION)
 
-**Keep your URLs, view settings and access rules in one place.**
+**Django Class-Based URLs** is a Python library for declarative URL
+configuration in Django. A `Viewset` is a class that groups related
+URL patterns, view settings and access rules.
 
-Who can open an article by URL? To answer that, you might have to
-trace two routes through `urls.py`, a pair of views and a permission mixin.
-
-With **Django Class-Based URLs**, you can see the whole section in one
-class. In this news app, the list and detail pages share a queryset
-and a single Django permission rule. A `Viewset` collects the attributes ending in
-`_path` and exposes those patterns through `.urls`.
+Consider a news application in which the article list and detail page
+share a queryset and a permission check. The `Articles` viewset collects
+URL patterns from attributes ending in `_path` and exposes them through
+`.urls`.
 
 ```python
 from django.contrib.auth.decorators import permission_required
@@ -42,8 +41,9 @@ Both views use Django's built-in classes directly. At `/articles/42/`,
 a user without the permission gets a 403. If article 42 is unpublished,
 a user with permission gets a 404.
 
-Need a second section with just the list? Inherit the list route and
-remove the detail route.
+A subclass can override or remove individual routes. For example,
+`Headlines` inherits the list route from `Articles` and removes the
+detail route by setting `detail_path` to `None`.
 
 ```python
 class Headlines(Articles):
@@ -124,12 +124,9 @@ migrations.
 
 ## Reverse a nested URL
 
-Even in a background job, you can build a link with just the route
-name and the city. The mounted viewset supplies the namespace from
-`app_name`.
-
-Stop the server with Ctrl+C. In the same terminal, run
-`python manage.py shell` and try this lookup.
+A viewset can build a URL without an HTTP request. In the newspaper
+example, `weekly.reverse()` supplies the namespace from `app_name`, so
+the caller only needs the local route name and the city.
 
 ```python
 from django.urls import reverse
@@ -141,7 +138,7 @@ assert url == reverse("weekly:archive", kwargs={"city": "london"})
 print(url)  # /london/weekly/archive/
 ```
 
-## The missing piece
+## Origins in Django Material
 
 In 2016 I was building a [demo for Django Material](https://github.com/viewflow/django-material/commit/065989ff33a3c450785e43cfea2b838d87b6555e).
 I had a city list and two forms, one to add a city and one to edit it.
