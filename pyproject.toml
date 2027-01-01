@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "django-class-based-urls"
-version = "26.53.1"
+version = "27.1.0"
 description = "Organize Django URL patterns with classes, inheritance and composition."
 readme = "README.md"
 requires-python = ">=3.12"
